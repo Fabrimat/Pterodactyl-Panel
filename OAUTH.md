@@ -79,11 +79,14 @@ environment and, as an include, its variables, and some of those values are
 passwords such as `RCON_PASS`. With `admin:read` alone the response keeps every
 field and environment key but shows `container.startup_command` and every
 `container.environment` value as `[hidden]`, and the `variables` include comes
-back empty. `admin:write` sees the values.
+back as a null resource, with no variables at all. `admin:write` sees the
+values.
 
 The same applies to a legacy application API key (`ptla_`) whose servers
 permission is read-only: it gets the values hidden, and a key with read and
-write on servers sees them as before. An administrator's account API key is
+write on servers sees them as before. This is a change for existing read-only
+keys, which used to see the values: give such a key write on servers if an
+integration relies on them. An administrator's account API key is
 unscoped and sees everything.
 
 Asking for the `password` include when reading a server's databases returns the
