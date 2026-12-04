@@ -168,6 +168,30 @@ class ServerControlToolsTest extends McpIntegrationTestCase
     }
 
     /**
+     * The application API withholds the same values from admin:read: the admin server
+     * tool returns the environment keys with their values hidden.
+     */
+    public function testAdminServerViewToolWithholdsEnvironmentValuesFromAdminRead(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $user->update(['root_admin' => true]);
+
+        $variable = $server->egg->variables()->orderBy('id')->firstOrFail();
+        ServerVariable::query()->updateOrCreate(
+            ['server_id' => $server->id, 'variable_id' => $variable->id],
+            ['variable_value' => 'rcon-s3cret-value']
+        );
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::ADMIN_READ]);
+
+        $result = $this->toolResult('panel_admin_servers_view', ['serverId' => $server->id]);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $this->assertStringNotContainsString('rcon-s3cret-value', $result['content'][0]['text']);
+        $this->assertSame('[hidden]', $this->decodeContent($result)['attributes']['container']['environment'][$variable->env_variable]);
+    }
+
+    /**
      * Every tool that returns a file's contents, a signed download link or the startup
      * variables needs the write scope: none of them is offered to a read-only token, and
      * each is annotated destructive. Listing a directory returns no contents and stays a

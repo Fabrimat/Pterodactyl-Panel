@@ -68,8 +68,8 @@ class OAuthScopeAcl
         return [
             self::CLIENT_READ => 'Read your account details and the state of the servers you have access to, without their file contents, console output, startup variable values or the commands they run.',
             self::CLIENT_WRITE => 'Manage the servers you have access to, including reading their files, backups, console output and startup variables, which can hold passwords.',
-            self::ADMIN_READ => 'Read any resource on the Panel using the application API.',
-            self::ADMIN_WRITE => 'Create, modify, and delete any resource on the Panel using the application API.',
+            self::ADMIN_READ => 'Read any resource on the Panel using the application API, without the values of servers\' startup commands, environment and variables.',
+            self::ADMIN_WRITE => 'Create, modify, and delete any resource on the Panel using the application API, including reading servers\' startup variables, which can hold passwords.',
         ];
     }
 
