@@ -36,6 +36,21 @@ of state, and those require `client:write` despite the method:
   user's full permission set for that server, which the daemon honours for
   console commands and power actions.
 
+Two read routes stay under `client:read` on purpose, since neither hands out
+anything a read token could not already get:
+
+* `GET /api/client/servers/{server}/files/download` returns a signed, single-use
+  URL that lets its holder read one file (or, with `directory`, one folder)
+  for 15 minutes. That is the same data `files/contents` already returns to a
+  read token, and the URL grants no write of any kind.
+* `GET /api/client/servers/{server}/logs` returns the most recent console
+  output. Seeing the console is the read half of controlling it; sending a
+  command or a power signal still needs `client:write`.
+
+Either one does mean a `client:read` token can read whatever the server's files
+or console contain, secrets in a config file included, so grant it with that in
+mind.
+
 The same rule is applied on the application API, where each request declares the
 permission it requires. Reading a node's configuration is a `GET` that discloses
 the node's daemon token, and it asks for write access for that reason.

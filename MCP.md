@@ -66,8 +66,9 @@ npx mcp-remote https://panel.example.com/mcp --header "Authorization: Bearer ptl
 
 Earlier revisions of this feature bundled a standalone stdio server that
 shipped its own copy of the endpoint table. That server has been removed:
-keeping the same 117-row mapping of REST endpoint to tool in both TypeScript
-and PHP would only ever drift the two apart. `mcp-remote` is the standard
+keeping the same mapping of REST endpoint to tool (117 rows at the time) in
+both TypeScript and PHP would only ever drift the two apart. The mapping now
+lives only in PHP, in `app/Services/Mcp/endpoints.php`. `mcp-remote` is the standard
 bridge for exactly this situation and needs no code of the Panel's own to
 maintain.
 
@@ -78,10 +79,11 @@ unscoped, so a caller holding one gets every tool the account can reach.
 
 ## What tools you get
 
-Every caller gets the 68 client tools, named `panel_client_*`, covering the
+Every caller gets the 71 client tools, named `panel_client_*`, covering the
 same ground as the Client API: the servers the account can reach, console
 access, power control, backups, files, databases, schedules, subusers and the
-account's own settings.
+account's own settings. See [Controlling a server](#controlling-a-server) for
+the ones an agent needs to run a server day to day.
 
 An account that is a root administrator additionally gets the 49 application
 tools, named `panel_admin_*`, covering the Application API: users, nodes,
@@ -104,15 +106,68 @@ SSH keys, two-factor setup, or changing an email address or password. A
 limited, expiring token must not be usable to mint a permanent, unlimited one
 underneath it. Those tools remain available to API keys.
 
+## Controlling a server
+
+These are the tools an agent uses to operate a server rather than configure
+it. Each needs the subuser permission the Panel itself would ask for; the
+server owner and administrators have all of them.
+
+| Tool | What it does | OAuth scope | Annotation |
+| ---- | ------------ | ----------- | ---------- |
+| `panel_client_servers_power` | Sends `start`, `stop`, `restart` or `kill`. Returns as soon as the daemon accepts the signal; the action runs asynchronously. Needs `control.start`, `control.stop` or `control.restart` (`kill` falls under `control.stop`). | `client:write` | destructive |
+| `panel_client_servers_resources` | Current power state (`attributes.current_state`: `offline`, `starting`, `running`, `stopping`) and resource usage, cached for up to 20 seconds. Use it to see a power action through. | `client:read` | read-only |
+| `panel_client_servers_command` | Sends one console command. The output is not returned; the server must be running. Needs `control.console`. | `client:write` | destructive |
+| `panel_client_servers_console_logs` | The most recent console lines (1 to 100, default 100), raw with ANSI colour codes. Read it after sending a command to see the answer. Needs `websocket.connect`, the same permission opening the console in the browser needs. | `client:read` | read-only |
+| `panel_client_servers_files_download` | Signs a single-use download URL for a file, or with `directory: true` for a folder, and returns it with its `expires_at` (15 minutes). Needs `file.read-content`. | `client:read` | read-only |
+| `panel_client_servers_files_fetch` | Looks a path up, then returns its type, size and a signed download URL with `expires_at`. With `include_content`, also returns a UTF-8 text file inline when it is no larger than `max_bytes` (default 64 KiB, at most 1 MiB, and never more than the Panel's own edit size limit). Otherwise `content_omitted` says why. Needs `file.read` and `file.read-content`. | `client:read` | read-only |
+| `panel_client_servers_files_compress` | Compresses files and folders into a new archive on the server and returns its file object. | `client:write` | destructive |
+| `panel_client_servers_files_archive` | Compresses files and folders, then signs a download URL for the new archive, in one call. Returns the archive's name, path and size and the URL with `expires_at`. Needs `file.archive`, and `file.read-content` for the URL. | `client:write` | destructive |
+
+Some things worth knowing before relying on them:
+
+* **Archives are `.tar.gz`, not zip.** Wings writes
+  `archive-<timestamp>.tar.gz` into the directory the files came from, and a
+  folder download is streamed as a tar.gz built on the fly. There is no zip
+  option on the daemon. An archive made with `compress` or `archive` stays on the
+  server and counts against its disk until it is deleted.
+* **Folder downloads need a recent Wings.** A folder can only be downloaded from
+  a node whose Wings advertises the fork's `folder-download` feature. Any other
+  node is refused with a message naming it. To get a folder off such a node,
+  archive it and download the archive instead.
+* **Download URLs work once.** Wings refuses a second request with the same
+  token even before it expires, so fetch the URL once and keep the file.
+* **Console output arrives after the command.** The command tool returns as soon
+  as Wings has passed the line to the server, not when the server has answered.
+  Give the server a moment before reading the console.
+* **Paths stay inside the server.** Wings confines every file operation to the
+  server's own directory: it opens every path relative to that directory and
+  refuses to resolve one that leaves it, symlinks included. On top of that,
+  `files_fetch` and `files_archive` refuse a `..` segment or a NUL byte outright
+  as a bad argument, so a mistaken path never reaches the daemon at all.
+
+`files_fetch` and `files_archive` are composite tools. Each one makes two or
+three ordinary Client API requests in order, through the same HTTP kernel and
+the same permission checks as every other tool, and it can only make the
+requests its row in the table declares. Its OAuth scope is that of its most
+privileged request: `files_archive` compresses, so it needs `client:write` even
+though fetching the link alone would not. If a later request is refused after
+an earlier one already changed something, the result says so instead of
+reporting a plain failure. For example, an archive that was created but whose
+download link was refused comes back with `download: null` and a
+`download_error`, rather than as an error that would tempt a model to compress
+again.
+
 ## Security notes
 
 * Every tool call runs through the exact same authorization the REST API
   applies to the request it is built from - the same guards, the same
   permission checks, the same validation. There is no path through MCP that
   bypasses what a direct API call would be refused for.
-* Tool annotations mark every tool backed by a non-`GET` request as
-  destructive, so a client that respects those hints asks for confirmation
-  before calling them.
+* Tool annotations mark every tool that changes state as destructive, so a
+  client that respects those hints asks for confirmation before calling it.
+  That covers every non-`GET` request, the `GET` routes that hand out write
+  capability (the upload URL and the websocket token), and any composite tool
+  with such a request among its steps.
 * The endpoint has its own rate limit bucket, keyed to the calling account so
   that switching IP address does not get around it, separate from the bucket
   the REST API itself draws from for the same account.
