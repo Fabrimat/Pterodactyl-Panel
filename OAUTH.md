@@ -68,9 +68,13 @@ contents), and read schedules, backups, databases without their passwords,
 subusers and activity, without any of the values above. A token that also holds
 `client:write` sees them all, as an API key or a browser session does.
 
-The same rule is applied on the application API, where each request declares the
-permission it requires. Reading a node's configuration is a `GET` that discloses
-the node's daemon token, and it asks for write access for that reason.
+The application API applies the verb rule with its own exceptions, where each
+request declares the permission it requires. Reading a node's configuration is a
+`GET` that discloses the node's daemon token, and it asks for write access for
+that reason. Server details read through it with `admin:read`, by contrast,
+still include each server's startup variables and container environment, so an
+`admin:read` token can see a password such as `RCON_PASS`. The application API
+is administrators only and is not covered by the client rules above.
 
 Asking for the `password` include when reading a server's databases returns the
 decrypted password of the database user, which works directly against the

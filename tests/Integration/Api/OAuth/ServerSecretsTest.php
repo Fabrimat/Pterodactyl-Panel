@@ -158,6 +158,49 @@ class ServerSecretsTest extends OAuthIntegrationTestCase
     }
 
     /**
+     * The remaining recorded values: a task's payload and the URL a file was pulled from,
+     * here on the account's own activity rather than a server's.
+     */
+    public function testReadScopeIsWithheldTaskPayloadsAndPullUrlsInAccountActivity(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+
+        Activity::event('server:task.create')->actor($user)->subject($server)->subject($user)
+            ->property(['name' => 'nightly', 'action' => 'command', 'payload' => 'rcon.password ' . self::SECRET])->log();
+        Activity::event('server:file.pull')->actor($user)->subject($server)->subject($user)
+            ->property(['directory' => '/', 'url' => 'https://example.com/a.jar?token=' . self::SECRET])->log();
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $response = $this->getJson('/api/client/account/activity')->assertOk();
+        $this->assertStringNotContainsString(self::SECRET, $response->getContent());
+
+        $entries = collect($response->json('data'))->keyBy('attributes.event');
+        $this->assertSame('[hidden]', $entries['server:task.create']['attributes']['properties']['payload']);
+        $this->assertSame('nightly', $entries['server:task.create']['attributes']['properties']['name']);
+        $this->assertSame('[hidden]', $entries['server:file.pull']['attributes']['properties']['url']);
+    }
+
+    /**
+     * The browser authenticates with a session, which is not scoped and is never
+     * withheld anything.
+     */
+    public function testASessionSeesEverything(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->withSecretVariable($server);
+
+        Activity::event('server:console.command')->actor($user)->subject($server)
+            ->property('command', 'say ' . self::SECRET)->log();
+
+        $this->actingAs($user);
+
+        $this->assertStringContainsString(self::SECRET, $this->getJson("/api/client/servers/$server->uuid")->assertOk()->json('attributes.invocation'));
+        $this->assertStringContainsString(self::SECRET, $this->getJson("/api/client/servers/$server->uuid/startup")->assertOk()->getContent());
+        $this->assertSame('say ' . self::SECRET, $this->getJson("/api/client/servers/$server->uuid/activity")->assertOk()->json('data.0.attributes.properties.command'));
+    }
+
+    /**
      * Gives the server's startup command a user-viewable variable holding the secret.
      */
     private function withSecretVariable(Server $server): void
