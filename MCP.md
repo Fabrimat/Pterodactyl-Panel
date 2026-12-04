@@ -95,7 +95,8 @@ ACL resource rather than a backups-specific one, since a backup is server
 data and the Application API has never split the two.
 
 An OAuth access token narrows this further by its granted scopes: `client:read`
-and `client:write` gate the client tools by whether they read or write,
+and `client:write` gate the client tools by whether they read or write (reading
+file contents, signed download links and console output count as writes),
 `admin:read` and `admin:write` do the same for the admin tools, and the two
 admin scopes are unavailable to a token issued to a non-administrator to begin
 with. See the scopes table in [`OAUTH.md`](OAUTH.md).
@@ -117,11 +118,11 @@ server owner and administrators have all of them.
 | `panel_client_servers_power` | Sends `start`, `stop`, `restart` or `kill`. Returns as soon as the daemon accepts the signal; the action runs asynchronously. Needs `control.start`, `control.stop` or `control.restart` (`kill` falls under `control.stop`). | `client:write` | destructive |
 | `panel_client_servers_resources` | Current power state (`attributes.current_state`: `offline`, `starting`, `running`, `stopping`) and resource usage, cached for up to 20 seconds. Use it to see a power action through. | `client:read` | read-only |
 | `panel_client_servers_command` | Sends one console command. The output is not returned; the server must be running. Needs `control.console`. | `client:write` | destructive |
-| `panel_client_servers_console_logs` | The most recent console lines (1 to 100, default 100), raw with ANSI colour codes. Read it after sending a command to see the answer. Needs `websocket.connect`, the same permission opening the console in the browser needs. | `client:read` | read-only |
-| `panel_client_servers_files_download` | Signs a single-use download URL for a file, or with `directory: true` for a folder, and returns it with its `expires_at` (15 minutes). Needs `file.read-content`. | `client:read` | read-only |
-| `panel_client_servers_files_fetch` | Looks a path up, then returns its type, size and a signed download URL with `expires_at`. With `include_content`, also returns a UTF-8 text file inline when it is no larger than `max_bytes` (default 64 KiB, at most 1 MiB, and never more than the Panel's own edit size limit). Otherwise `content_omitted` says why. Needs `file.read` and `file.read-content`. | `client:read` | read-only |
+| `panel_client_servers_console_logs` | The most recent console lines (1 to 100, default 100), raw with ANSI colour codes. Read it after sending a command to see the answer. Needs `websocket.connect`, the same permission opening the console in the browser needs. | `client:write` | destructive |
+| `panel_client_servers_files_download` | Signs a single-use download URL for a file, or with `directory: true` for a folder, and returns it with its `expires_at` (15 minutes). Needs `file.read-content`. | `client:write` | destructive |
+| `panel_client_servers_files_fetch` | Looks a path up, then returns its type, size and a signed download URL with `expires_at`. With `include_content`, also returns a UTF-8 text file inline when it is no larger than `max_bytes` (default 64 KiB, at most 1 MiB, and never more than the Panel's own edit size limit). Otherwise `content_omitted` says why. Needs `file.read` and `file.read-content`. | `client:write` and `client:read` | destructive |
 | `panel_client_servers_files_compress` | Compresses files and folders into a new archive on the server and returns its file object. | `client:write` | destructive |
-| `panel_client_servers_files_archive` | Compresses files and folders, then signs a download URL for the new archive, in one call. Returns the archive's name, path and size and the URL with `expires_at`. Needs `file.archive`, and `file.read-content` for the URL. | `client:write` and `client:read` | destructive |
+| `panel_client_servers_files_archive` | Compresses files and folders, then signs a download URL for the new archive, in one call. Returns the archive's name, path and size and the URL with `expires_at`. Needs `file.archive`, and `file.read-content` for the URL. | `client:write` | destructive |
 
 Some things worth knowing before relying on them:
 
@@ -150,10 +151,10 @@ Some things worth knowing before relying on them:
 three ordinary Client API requests in order, through the same HTTP kernel and
 the same permission checks as every other tool, and it can only make the
 requests its row in the table declares. An OAuth token needs every scope those
-requests need, the same as it would making them one by one: `files_archive`
-compresses and then signs a link, so it needs both `client:write` and
-`client:read`, and it is annotated destructive because one of its requests
-changes state. If a later request is refused after
+requests need, the same as it would making them one by one: `files_fetch`
+lists a directory (a read) and then signs a link (a write), so it needs both
+`client:read` and `client:write`, while `files_archive` compresses and signs a
+link, both writes, so `client:write` alone is enough. If a later request is refused after
 an earlier one already changed something, the result says so instead of
 reporting a plain failure. For example, an archive that was created but whose
 download link was refused comes back with `download: null` and a
@@ -166,11 +167,14 @@ again.
   applies to the request it is built from - the same guards, the same
   permission checks, the same validation. There is no path through MCP that
   bypasses what a direct API call would be refused for.
-* Tool annotations mark every tool that changes state as destructive, so a
-  client that respects those hints asks for confirmation before calling it.
-  That covers every non-`GET` request, the `GET` routes that hand out write
-  capability (the upload URL and the websocket token), and any composite tool
-  with such a request among its steps.
+* Tool annotations mark every tool that needs the write scope as destructive,
+  so a client that respects those hints asks for confirmation before calling
+  it. That covers every non-`GET` request, the `GET` routes that hand out
+  capability or what a server holds (the upload URL, the websocket token, file
+  contents, file and backup download links and console output; see
+  [`OAUTH.md`](OAUTH.md)), and any composite tool with such a request among its
+  steps. A tool that only reads a file or the console is marked destructive for
+  that reason, not because it changes anything.
 * The endpoint has its own rate limit bucket, keyed to the calling account so
   that switching IP address does not get around it, separate from the bucket
   the REST API itself draws from for the same account.

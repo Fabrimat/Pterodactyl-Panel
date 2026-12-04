@@ -26,32 +26,30 @@ An access token issued this way is bound to the user that approved it:
 | `admin:read`   | Read requests against `/api/application`. Administrators only.             |
 | `admin:write`  | Write requests against `/api/application`. Administrators only.            |
 
-The HTTP method is not on its own a reliable statement of what a request does. A
-handful of `GET` routes answer with a credential rather than with a description
-of state, and those require `client:write` despite the method:
+The HTTP method is not on its own a reliable statement of what a request does.
+Some `GET` routes answer with a credential, or with what a server holds, rather
+than with a description of its state, and those require `client:write` despite
+the method:
 
 * `GET /api/client/servers/{server}/files/upload` returns a signed URL that the
   daemon accepts as authority to write arbitrary files to the server.
 * `GET /api/client/servers/{server}/websocket` returns a token carrying the
   user's full permission set for that server, which the daemon honours for
   console commands and power actions.
+* `GET /api/client/servers/{server}/files/download` and
+  `GET /api/client/servers/{server}/backups/{backup}/download` return a signed
+  bearer URL that whoever holds it can redeem once within its lifetime, for any
+  file at any size, a whole folder as a tar.gz, or a complete backup.
+* `GET /api/client/servers/{server}/files/contents` returns a file's contents,
+  and `GET /api/client/servers/{server}/logs` the recent console output. Both
+  routinely carry secrets: database passwords and API tokens in config files,
+  RCON passwords, tokens echoed to the console.
 
-Two read routes stay under `client:read` on purpose, since neither grants any
-write or anything Wings would honour beyond reading:
-
-* `GET /api/client/servers/{server}/files/download` returns a signed URL that
-  lets whoever holds it download one file, or with `directory` one folder as a
-  tar.gz (the whole server, if that folder is `/`), once, within 15 minutes.
-  That goes further than `files/contents`: any size, binary files included, and
-  the URL is a bearer link anyone it is handed to can redeem. It grants no write
-  of any kind, which is why it stays a read.
-* `GET /api/client/servers/{server}/logs` returns the most recent console
-  output. Seeing the console is the read half of controlling it; sending a
-  command or a power signal still needs `client:write`.
-
-Either one does mean a `client:read` token can read whatever the server's files
-or console contain, secrets in a config file included, so grant it with that in
-mind.
+`client:read` is meant to let a client see the state of a server, not the
+secrets inside it. A `client:read` token can still list servers, read their
+power state and resource usage, browse directory listings (names, sizes and
+modes, never contents), and read schedules, backups, databases without their
+passwords, subusers and activity.
 
 The same rule is applied on the application API, where each request declares the
 permission it requires. Reading a node's configuration is a `GET` that discloses
