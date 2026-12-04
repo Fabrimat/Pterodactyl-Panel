@@ -1,0 +1,162 @@
+<?php
+
+namespace Pterodactyl\Tests\Integration\Api\Mcp;
+
+use Mockery\MockInterface;
+use Illuminate\Http\Request;
+use Pterodactyl\Models\Permission;
+use Pterodactyl\Services\Mcp\EndpointRegistry;
+use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
+use Pterodactyl\Services\Nodes\NodeFeatureService;
+use Pterodactyl\Services\Mcp\InternalApiDispatcher;
+use Pterodactyl\Repositories\Wings\DaemonPowerRepository;
+use Pterodactyl\Repositories\Wings\DaemonServerRepository;
+use Pterodactyl\Repositories\Wings\DaemonCommandRepository;
+use Pterodactyl\Repositories\Wings\DaemonConfigurationRepository;
+
+/**
+ * The tools an MCP client controls a server with: power, console command and console
+ * output. Each one is a single REST request, so what is asserted here is that the call
+ * reaches the daemon through the same permission checks the REST API applies, and that
+ * the scopes and annotations a client sees match what the tool does.
+ */
+class ServerControlToolsTest extends McpIntegrationTestCase
+{
+    public function testPowerToolSendsTheSignalToTheDaemon(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $this->mock(DaemonPowerRepository::class, function (MockInterface $mock) {
+            $mock->expects('setServer->send')->with('restart');
+        });
+
+        $result = $this->toolResult('panel_client_servers_power', ['serverId' => $server->uuid, 'signal' => 'restart']);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $this->assertSame('OK (no content)', $result['content'][0]['text']);
+    }
+
+    /**
+     * A subuser holding control.start but not control.kill is refused the kill signal by
+     * the REST API, and the tool reports exactly that refusal.
+     */
+    public function testPowerToolIsRefusedASignalTheSubuserMayNotSend(): void
+    {
+        [$user, $server] = $this->generateTestAccount([Permission::ACTION_CONTROL_START]);
+        $this->actingAsApiKeyUser($user);
+
+        $this->mock(DaemonPowerRepository::class)->shouldNotReceive('setServer');
+
+        $result = $this->toolResult('panel_client_servers_power', ['serverId' => $server->uuid, 'signal' => 'kill']);
+
+        $this->assertTrue($result['isError']);
+        $this->assertSame(403, $this->decodeContent($result)['status']);
+    }
+
+    public function testCommandToolSendsTheCommandToTheDaemon(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $this->mock(DaemonCommandRepository::class, function (MockInterface $mock) {
+            $mock->expects('setServer->send')->with('say hello');
+        });
+
+        $result = $this->toolResult('panel_client_servers_command', ['serverId' => $server->uuid, 'command' => 'say hello']);
+
+        $this->assertArrayNotHasKey('isError', $result);
+    }
+
+    public function testConsoleLogsToolReturnsTheDaemonsLines(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $this->mock(DaemonServerRepository::class, function (MockInterface $mock) {
+            $mock->expects('setServer->getConsoleLogs')->with(20)->andReturn(['[Server] hello', 'There are 0 of a max of 20 players online']);
+        });
+
+        $result = $this->toolResult('panel_client_servers_console_logs', ['serverId' => $server->uuid, 'lines' => 20]);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $this->assertSame(
+            ['[Server] hello', 'There are 0 of a max of 20 players online'],
+            $this->decodeContent($result)['attributes']['lines']
+        );
+    }
+
+    public function testConsoleLogsToolIsRefusedWithoutTheWebsocketPermission(): void
+    {
+        [$user, $server] = $this->generateTestAccount([Permission::ACTION_CONTROL_CONSOLE]);
+        $this->actingAsApiKeyUser($user);
+
+        $result = $this->toolResult('panel_client_servers_console_logs', ['serverId' => $server->uuid]);
+
+        $this->assertTrue($result['isError']);
+        $this->assertSame(403, $this->decodeContent($result)['status']);
+    }
+
+    /**
+     * Reading the console backlog changes nothing, so it is offered to a read-only token
+     * and annotated read-only, while the power and command tools that act on the server
+     * are neither.
+     */
+    public function testScopesAndAnnotationsOfTheServerControlTools(): void
+    {
+        [$user] = $this->generateTestAccount();
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $names = $this->toolNames();
+        $this->assertContains('panel_client_servers_console_logs', $names);
+        $this->assertContains('panel_client_servers_resources', $names);
+        $this->assertNotContains('panel_client_servers_power', $names);
+        $this->assertNotContains('panel_client_servers_command', $names);
+
+        $tools = collect($this->listTools())->keyBy('name');
+        $this->assertSame(['readOnlyHint' => true], $tools['panel_client_servers_console_logs']['annotations']);
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ, OAuthScopeAcl::CLIENT_WRITE]);
+
+        $tools = collect($this->listTools())->keyBy('name');
+        foreach (['panel_client_servers_power', 'panel_client_servers_command'] as $name) {
+            $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true], $tools[$name]['annotations'], $name);
+        }
+    }
+
+    /**
+     * The folder flag has to survive the query builder: http_build_query() turns true into
+     * "1", which is one of the spellings FileController::download() reads as a folder.
+     */
+    public function testFileDownloadToolForwardsTheFolderFlag(): void
+    {
+        $row = $this->app->make(EndpointRegistry::class)->get('panel_client_servers_files_download');
+        $outer = Request::create(rtrim(config('app.url'), '/') . '/mcp', 'POST');
+
+        $built = $this->app->make(InternalApiDispatcher::class)->build($row, [
+            'serverId' => 'abc12345',
+            'file' => '/world',
+            'directory' => true,
+        ], $outer);
+
+        $this->assertSame('1', $built->query->get('directory'));
+        $this->assertTrue($built->boolean('directory'));
+    }
+
+    public function testFileDownloadToolReturnsAFolderUrlAndItsExpiry(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $configuration = $this->mock(DaemonConfigurationRepository::class);
+        $configuration->shouldReceive('setNode')->andReturnSelf();
+        $configuration->shouldReceive('getSystemInformation')->andReturn(['features' => [NodeFeatureService::FEATURE_FOLDER_DOWNLOAD]]);
+
+        $result = $this->toolResult('panel_client_servers_files_download', ['serverId' => $server->uuid, 'file' => '/world', 'directory' => true]);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $decoded = $this->decodeContent($result);
+        $this->assertStringContainsString('/download/file?token=', $decoded['attributes']['url']);
+        $this->assertNotEmpty($decoded['attributes']['expires_at']);
+    }
+}
