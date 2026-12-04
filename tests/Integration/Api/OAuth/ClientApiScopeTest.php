@@ -2,10 +2,14 @@
 
 namespace Pterodactyl\Tests\Integration\Api\OAuth;
 
+use Mockery\MockInterface;
+use Carbon\CarbonImmutable;
 use Pterodactyl\Models\User;
 use Illuminate\Http\Response;
+use Pterodactyl\Models\Backup;
 use Pterodactyl\Models\Permission;
 use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
+use Pterodactyl\Repositories\Wings\DaemonServerRepository;
 
 class ClientApiScopeTest extends OAuthIntegrationTestCase
 {
@@ -116,6 +120,48 @@ class ClientApiScopeTest extends OAuthIntegrationTestCase
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
 
         $this->getJson("/api/client/servers/$server->uuid/websocket")->assertStatus(Response::HTTP_FORBIDDEN);
+    }
+
+    /**
+     * Reading a file's contents, signing a file or backup download link and reading the
+     * console all hand over what a server holds, secrets included, so a client:read
+     * token is refused them despite the verb. The account owns the server, so a 403 can
+     * only come from the scope check. One route per data set, for the transaction reason
+     * given above.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('contentGetRouteDataProvider')]
+    public function testReadScopeCannotReachRoutesThatHandOverServerContents(string $path): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $backup = Backup::factory()->create(['server_id' => $server->id, 'completed_at' => CarbonImmutable::now()]);
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $this->getJson("/api/client/servers/$server->uuid/" . str_replace('{backup}', $backup->uuid, $path))
+            ->assertStatus(Response::HTTP_FORBIDDEN);
+    }
+
+    public static function contentGetRouteDataProvider(): array
+    {
+        return [
+            'file contents' => ['files/contents?file=/server.properties'],
+            'file download' => ['files/download?file=/server.properties'],
+            'backup download' => ['backups/{backup}/download'],
+            'console logs' => ['logs'],
+        ];
+    }
+
+    public function testWriteScopeCanReadTheConsole(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+
+        $this->mock(DaemonServerRepository::class, function (MockInterface $mock) {
+            $mock->expects('setServer->getConsoleLogs')->andReturn(['ready']);
+        });
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_WRITE]);
+
+        $this->getJson("/api/client/servers/$server->uuid/logs")->assertOk()->assertJsonPath('attributes.lines', ['ready']);
     }
 
     /**

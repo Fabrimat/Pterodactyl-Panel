@@ -29,15 +29,29 @@ class AuthenticateOAuthScopes
 
     /**
      * Routes that answer a GET request with something a write scope should gate, because
-     * the response itself grants capability rather than merely describing state. Uploading
-     * a file returns a signed Wings URL that accepts arbitrary file writes, and connecting
-     * to the websocket returns a node JWT carrying the user's full permission set for that
-     * server, which Wings honours for console commands and power actions. Deriving the
-     * scope from the HTTP verb alone would let a client:read token reach both.
+     * the response itself grants capability or hands over what a server holds, rather than
+     * merely describing state. Deriving the scope from the HTTP verb alone would let a
+     * client:read token reach all of them.
+     *
+     * - Uploading a file returns a signed Wings URL that accepts arbitrary file writes.
+     * - Connecting to the websocket returns a node JWT carrying the user's full permission
+     *   set for that server, which Wings honours for console commands and power actions.
+     * - Downloading a file or a backup returns a signed bearer URL that anyone holding it
+     *   can redeem, for any file or folder at any size, the whole server included.
+     * - Reading a file's contents or the console output hands over what the server holds,
+     *   which routinely includes credentials: database passwords and API tokens in config
+     *   files, RCON passwords, tokens echoed to the console. A read token is meant to see
+     *   the state of a server, not the secrets inside it.
+     *
+     * Listing a directory stays a read: it returns names, sizes and modes, never contents.
      */
     public const WRITE_GET_ROUTES = [
         'api/client/servers/{server}/files/upload',
         'api/client/servers/{server}/websocket',
+        'api/client/servers/{server}/files/contents',
+        'api/client/servers/{server}/files/download',
+        'api/client/servers/{server}/backups/{backup}/download',
+        'api/client/servers/{server}/logs',
     ];
 
     /**

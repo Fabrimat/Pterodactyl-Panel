@@ -44,8 +44,8 @@ class OAuthScopeAcl
     public static function scopes(): array
     {
         return [
-            self::CLIENT_READ => 'Read your account details and the servers you have access to.',
-            self::CLIENT_WRITE => 'Manage the servers you have access to.',
+            self::CLIENT_READ => 'Read your account details and the state of the servers you have access to, without their file contents or console output.',
+            self::CLIENT_WRITE => 'Manage the servers you have access to, including reading and downloading their files, backups and console output.',
             self::ADMIN_READ => 'Read any resource on the Panel using the application API.',
             self::ADMIN_WRITE => 'Create, modify, and delete any resource on the Panel using the application API.',
         ];

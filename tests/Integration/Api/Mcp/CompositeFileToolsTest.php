@@ -335,13 +335,15 @@ class CompositeFileToolsTest extends McpIntegrationTestCase
 
     /**
      * The design rests on every step passing the REST API's own scope check, so this
-     * runs the read-only tool end to end with a read-only OAuth token rather than only
-     * checking that the tool is listed for one.
+     * runs the fetch tool end to end with an OAuth token rather than only checking that
+     * the tool is listed for one. Fetch lists the directory (a read) and signs a link and
+     * reads contents (writes, since they hand over what the server holds), so the token
+     * holds both scopes.
      */
-    public function testAReadOnlyOAuthTokenCanRunFetchEndToEnd(): void
+    public function testAnOAuthTokenWithBothScopesCanRunFetchEndToEnd(): void
     {
         [$user, $server] = $this->generateTestAccount();
-        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ, OAuthScopeAcl::CLIENT_WRITE]);
 
         $files = $this->mockFiles([$this->entry('eula.txt', 9, 'text/plain')]);
         $files->expects('getContent')->andReturn('eula=true');
@@ -354,21 +356,40 @@ class CompositeFileToolsTest extends McpIntegrationTestCase
 
     /**
      * client:write does not imply client:read, and the REST API checks each request on
-     * its own, so archiving (a write) followed by signing the link (a read) is only
-     * offered to a token holding both. Otherwise the link would be refused every time,
-     * leaving an archive behind on each call.
+     * its own. Fetch lists the directory (a read) before signing a link (a write), so a
+     * write-only token is not offered it: every call would be refused at the listing.
      */
-    public function testArchiveNeedsBothTheWriteAndTheReadScope(): void
+    public function testFetchNeedsBothTheReadAndTheWriteScope(): void
     {
         [$user, $server] = $this->generateTestAccount();
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_WRITE]);
 
-        $this->assertNotContains('panel_client_servers_files_archive', $this->toolNames());
+        $this->assertNotContains('panel_client_servers_files_fetch', $this->toolNames());
 
-        $this->mock(DaemonFileRepository::class)->shouldNotReceive('compressFiles');
+        $this->mock(DaemonFileRepository::class)->shouldNotReceive('setServer');
 
-        $response = $this->callTool('panel_client_servers_files_archive', ['serverId' => $server->uuid, 'files' => ['world']])->assertOk();
-        $response->assertJsonPath('error.code', -32602);
+        $this->callTool('panel_client_servers_files_fetch', ['serverId' => $server->uuid, 'file' => '/eula.txt'])
+            ->assertOk()
+            ->assertJsonPath('error.code', -32602);
+    }
+
+    /**
+     * Archive compresses and then signs a link, both writes, so a write-only token runs
+     * it end to end.
+     */
+    public function testAWriteOnlyOAuthTokenCanRunArchiveEndToEnd(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_WRITE]);
+
+        $files = $this->mock(DaemonFileRepository::class);
+        $files->shouldReceive('setServer')->andReturnSelf();
+        $files->expects('compressFiles')->andReturn($this->entry('archive-x.tar.gz', 10, 'application/gzip'));
+
+        $result = $this->toolResult('panel_client_servers_files_archive', ['serverId' => $server->uuid, 'files' => ['world']]);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $this->assertArrayHasKey('url', $this->decodeContent($result)['download']);
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('unusableArchiveNameDataProvider')]
@@ -417,29 +438,38 @@ class CompositeFileToolsTest extends McpIntegrationTestCase
     }
 
     /**
-     * Fetching only reads, so a read-only token gets it and it is annotated read-only.
-     * Archiving writes a new file to the server, so it needs the write scope, is annotated
-     * destructive, and a read-only token can neither see it nor call it by name.
+     * Fetching signs a download link even without include_content, and that link hands
+     * over the file, so fetch needs the write scope as well as the read scope its listing
+     * step needs. Archiving writes a new file to the server and signs a link too. Neither
+     * is visible to or callable by a read-only token, and both are annotated destructive.
      */
     public function testScopesAndAnnotationsOfTheCompositeTools(): void
     {
         [$user, $server] = $this->generateTestAccount();
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
 
-        $tools = collect($this->listTools())->keyBy('name');
-        $this->assertSame(['readOnlyHint' => true], $tools['panel_client_servers_files_fetch']['annotations']);
-        $this->assertArrayNotHasKey('panel_client_servers_files_archive', $tools->all());
+        $names = $this->toolNames();
+        $this->assertNotContains('panel_client_servers_files_fetch', $names);
+        $this->assertNotContains('panel_client_servers_files_archive', $names);
 
-        $this->mock(DaemonFileRepository::class)->shouldNotReceive('compressFiles');
+        $files = $this->mock(DaemonFileRepository::class);
+        $files->shouldNotReceive('setServer');
 
-        $response = $this->callTool('panel_client_servers_files_archive', ['serverId' => $server->uuid, 'files' => ['world']])->assertOk();
-        $response->assertJsonPath('error.code', -32602);
-        $this->assertArrayNotHasKey('result', $response->json());
+        foreach ([
+            'panel_client_servers_files_fetch' => ['file' => '/server.properties'],
+            'panel_client_servers_files_archive' => ['files' => ['world']],
+        ] as $name => $arguments) {
+            $response = $this->callTool($name, ['serverId' => $server->uuid] + $arguments)->assertOk();
+            $response->assertJsonPath('error.code', -32602);
+            $this->assertArrayNotHasKey('result', $response->json());
+        }
 
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ, OAuthScopeAcl::CLIENT_WRITE]);
 
         $tools = collect($this->listTools())->keyBy('name');
-        $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true], $tools['panel_client_servers_files_archive']['annotations']);
+        foreach (['panel_client_servers_files_fetch', 'panel_client_servers_files_archive'] as $name) {
+            $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true], $tools[$name]['annotations'], $name);
+        }
     }
 
     /**

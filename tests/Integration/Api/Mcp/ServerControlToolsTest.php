@@ -97,10 +97,10 @@ class ServerControlToolsTest extends McpIntegrationTestCase
         $this->assertSame(403, $this->decodeContent($result)['status']);
     }
 
-    public function testAReadOnlyOAuthTokenCanReadTheConsoleEndToEnd(): void
+    public function testAWriteScopedOAuthTokenCanReadTheConsoleEndToEnd(): void
     {
         [$user, $server] = $this->generateTestAccount();
-        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_WRITE]);
 
         $this->mock(DaemonServerRepository::class, function (MockInterface $mock) {
             $mock->expects('setServer->getConsoleLogs')->with(100)->andReturn(['ready']);
@@ -113,28 +113,60 @@ class ServerControlToolsTest extends McpIntegrationTestCase
     }
 
     /**
-     * Reading the console backlog changes nothing, so it is offered to a read-only token
-     * and annotated read-only, while the power and command tools that act on the server
-     * are neither.
+     * Console output routinely carries secrets, so reading it needs client:write like
+     * acting on the server does, and every one of these tools is annotated destructive so
+     * a client asks before running it. A read-only token keeps the power state, and
+     * nothing else here.
      */
     public function testScopesAndAnnotationsOfTheServerControlTools(): void
     {
-        [$user] = $this->generateTestAccount();
+        [$user, $server] = $this->generateTestAccount();
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
 
         $names = $this->toolNames();
-        $this->assertContains('panel_client_servers_console_logs', $names);
         $this->assertContains('panel_client_servers_resources', $names);
-        $this->assertNotContains('panel_client_servers_power', $names);
-        $this->assertNotContains('panel_client_servers_command', $names);
+        foreach (['panel_client_servers_console_logs', 'panel_client_servers_power', 'panel_client_servers_command'] as $name) {
+            $this->assertNotContains($name, $names);
+        }
 
-        $tools = collect($this->listTools())->keyBy('name');
-        $this->assertSame(['readOnlyHint' => true], $tools['panel_client_servers_console_logs']['annotations']);
+        $this->mock(DaemonServerRepository::class)->shouldNotReceive('setServer');
+        $this->callTool('panel_client_servers_console_logs', ['serverId' => $server->uuid])
+            ->assertOk()
+            ->assertJsonPath('error.code', -32602);
 
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ, OAuthScopeAcl::CLIENT_WRITE]);
 
         $tools = collect($this->listTools())->keyBy('name');
-        foreach (['panel_client_servers_power', 'panel_client_servers_command'] as $name) {
+        foreach (['panel_client_servers_console_logs', 'panel_client_servers_power', 'panel_client_servers_command'] as $name) {
+            $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true], $tools[$name]['annotations'], $name);
+        }
+    }
+
+    /**
+     * Every tool that returns a file's contents or a signed download link needs the write
+     * scope: none of them is offered to a read-only token, and each is annotated
+     * destructive. Listing a directory returns no contents and stays a read.
+     */
+    public function testToolsThatHandOverFileContentsNeedTheWriteScope(): void
+    {
+        $contentTools = [
+            'panel_client_servers_files_contents',
+            'panel_client_servers_files_download',
+            'panel_client_servers_files_fetch',
+            'panel_client_servers_backups_download',
+        ];
+
+        [$user] = $this->generateTestAccount();
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $names = $this->toolNames();
+        $this->assertContains('panel_client_servers_files_list', $names);
+        $this->assertEmpty(array_intersect($contentTools, $names));
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ, OAuthScopeAcl::CLIENT_WRITE]);
+
+        $tools = collect($this->listTools())->keyBy('name');
+        foreach ($contentTools as $name) {
             $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true], $tools[$name]['annotations'], $name);
         }
     }

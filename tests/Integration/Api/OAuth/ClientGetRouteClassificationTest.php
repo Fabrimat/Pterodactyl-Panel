@@ -28,9 +28,9 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
      * is gated separately, on the include rather than the route, by
      * RestrictOAuthCredentialIncludes.
      *
-     * The console log route returns console output and nothing Wings would honour:
-     * reading the console is the read half of controlling it, and sending a command
-     * or a power signal still needs client:write.
+     * File contents, file and backup downloads and console output are not here: they
+     * hand over what a server holds, secrets included, and are listed in
+     * AuthenticateOAuthScopes::WRITE_GET_ROUTES instead.
      */
     private const KNOWN_READ = [
         'api/client',
@@ -40,11 +40,8 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
         'api/client/servers/{}',
         'api/client/servers/{}/resources',
         'api/client/servers/{}/activity',
-        'api/client/servers/{}/logs',
         'api/client/servers/{}/databases',
         'api/client/servers/{}/files/list',
-        'api/client/servers/{}/files/contents',
-        'api/client/servers/{}/files/download',
         'api/client/servers/{}/schedules',
         'api/client/servers/{}/schedules/{}',
         'api/client/servers/{}/network/allocations',
@@ -52,7 +49,6 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
         'api/client/servers/{}/users/{}',
         'api/client/servers/{}/backups',
         'api/client/servers/{}/backups/{}',
-        'api/client/servers/{}/backups/{}/download',
         'api/client/servers/{}/startup',
     ];
 

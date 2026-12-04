@@ -28,7 +28,7 @@ class CompositeCatalogTest extends McpIntegrationTestCase
         file_put_contents($this->table, '<?php return ' . var_export([
             ['name' => 'composite_reads', 'api' => 'client', 'composite' => 'files_fetch', 'steps' => [
                 'list' => $step('GET', '/servers/{serverId}/files/list'),
-                'download' => $step('GET', '/servers/{serverId}/files/download'),
+                'view' => $step('GET', '/servers/{serverId}'),
             ]],
             ['name' => 'composite_with_post', 'api' => 'client', 'composite' => 'files_archive', 'steps' => [
                 'list' => $step('GET', '/servers/{serverId}/files/list'),
