@@ -74,7 +74,8 @@ maintain.
 
 That server also had a `PANEL_MCP_READ_ONLY` switch, which is gone with it. An
 OAuth token granted only `client:read` and `admin:read` gets a read-only tool
-set and is the replacement. There is no equivalent for an API key: a key is
+set and is the replacement. That set does not read file contents, download
+links or console output, which need `client:write` (see [`OAUTH.md`](OAUTH.md)). There is no equivalent for an API key: a key is
 unscoped, so a caller holding one gets every tool the account can reach.
 
 ## What tools you get

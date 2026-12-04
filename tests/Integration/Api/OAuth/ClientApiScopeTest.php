@@ -138,6 +138,23 @@ class ClientApiScopeTest extends OAuthIntegrationTestCase
         $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
 
         $this->getJson("/api/client/servers/$server->uuid/" . str_replace('{backup}', $backup->uuid, $path))
+            ->assertStatus(Response::HTTP_FORBIDDEN)
+            ->assertJsonPath('errors.0.detail', 'This OAuth access token was not granted the "client:write" scope required to make this request.');
+    }
+
+    /**
+     * Laravel registers HEAD alongside every GET route, and the middleware classifies by
+     * route before verb so that HEAD cannot slip past as an unclassified method.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('contentGetRouteDataProvider')]
+    public function testReadScopeCannotReachRoutesThatHandOverServerContentsWithHead(string $path): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $backup = Backup::factory()->create(['server_id' => $server->id, 'completed_at' => CarbonImmutable::now()]);
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $this->call('HEAD', "/api/client/servers/$server->uuid/" . str_replace('{backup}', $backup->uuid, $path))
             ->assertStatus(Response::HTTP_FORBIDDEN);
     }
 

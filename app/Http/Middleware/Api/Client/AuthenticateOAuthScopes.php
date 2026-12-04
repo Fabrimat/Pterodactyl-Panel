@@ -40,8 +40,7 @@ class AuthenticateOAuthScopes
      *   can redeem, for any file or folder at any size, the whole server included.
      * - Reading a file's contents or the console output hands over what the server holds,
      *   which routinely includes credentials: database passwords and API tokens in config
-     *   files, RCON passwords, tokens echoed to the console. A read token is meant to see
-     *   the state of a server, not the secrets inside it.
+     *   files, RCON passwords, tokens echoed to the console.
      *
      * Listing a directory stays a read: it returns names, sizes and modes, never contents.
      */

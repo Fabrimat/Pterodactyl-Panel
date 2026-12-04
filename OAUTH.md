@@ -22,7 +22,7 @@ An access token issued this way is bound to the user that approved it:
 | Scope          | Grants                                                                    |
 | -------------- | ------------------------------------------------------------------------- |
 | `client:read`  | `GET` and `HEAD` requests against `/api/client`, except those listed below. |
-| `client:write` | Every other method against `/api/client`.                                  |
+| `client:write` | Every other request against `/api/client`, including the `GET` routes listed below. |
 | `admin:read`   | Read requests against `/api/application`. Administrators only.             |
 | `admin:write`  | Write requests against `/api/application`. Administrators only.            |
 
@@ -45,11 +45,12 @@ the method:
   routinely carry secrets: database passwords and API tokens in config files,
   RCON passwords, tokens echoed to the console.
 
-`client:read` is meant to let a client see the state of a server, not the
-secrets inside it. A `client:read` token can still list servers, read their
-power state and resource usage, browse directory listings (names, sizes and
-modes, never contents), and read schedules, backups, databases without their
-passwords, subusers and activity.
+A `client:read` token can still list servers, read their power state and
+resource usage, browse directory listings (names, sizes and modes, never
+contents), and read schedules, backups, databases without their passwords,
+subusers and activity. It can also read a server's startup variables, which are
+part of the server's own description: for some eggs those include a password,
+such as Rust's `RCON_PASS`, so `client:read` is not free of secrets.
 
 The same rule is applied on the application API, where each request declares the
 permission it requires. Reading a node's configuration is a `GET` that discloses
