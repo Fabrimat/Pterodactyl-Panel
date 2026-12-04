@@ -36,8 +36,8 @@ of state, and those require `client:write` despite the method:
   user's full permission set for that server, which the daemon honours for
   console commands and power actions.
 
-Two read routes stay under `client:read` on purpose, since neither hands out
-anything a read token could not already get:
+Two read routes stay under `client:read` on purpose, since neither grants any
+write or anything Wings would honour beyond reading:
 
 * `GET /api/client/servers/{server}/files/download` returns a signed URL that
   lets whoever holds it download one file, or with `directory` one folder as a
