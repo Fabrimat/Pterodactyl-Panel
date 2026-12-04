@@ -165,6 +165,7 @@ class ClientApiScopeTest extends OAuthIntegrationTestCase
             'file download' => ['files/download?file=/server.properties'],
             'backup download' => ['backups/{backup}/download'],
             'console logs' => ['logs'],
+            'startup variables' => ['startup'],
         ];
     }
 

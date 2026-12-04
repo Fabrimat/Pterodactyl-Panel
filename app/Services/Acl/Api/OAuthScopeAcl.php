@@ -38,14 +38,36 @@ class OAuthScopeAcl
     }
 
     /**
+     * Whether the current request must not be shown what a server holds: file contents,
+     * console output, startup variable values and the console commands recorded in
+     * schedules and activity. True only for an OAuth access token without client:write.
+     * An API key or a session is not scoped and is never withheld anything.
+     *
+     * The routes that hand such data out wholesale are gated by scope in the middleware
+     * (AuthenticateOAuthScopes::WRITE_GET_ROUTES). This covers the values embedded in
+     * responses that are otherwise reads, such as a server's variables or its activity.
+     */
+    public static function withholdsServerSecrets(): bool
+    {
+        if (!self::isOAuthRequest()) {
+            return false;
+        }
+
+        /** @var User|null $user */
+        $user = Auth::user();
+
+        return !self::tokenCan($user?->currentAccessToken(), self::CLIENT_WRITE);
+    }
+
+    /**
      * Returns every scope keyed by its identifier, with the description that is
      * displayed to the user on the authorization consent screen.
      */
     public static function scopes(): array
     {
         return [
-            self::CLIENT_READ => 'Read your account details and the state of the servers you have access to, without their file contents or console output.',
-            self::CLIENT_WRITE => 'Manage the servers you have access to, including reading and downloading their files, backups and console output.',
+            self::CLIENT_READ => 'Read your account details and the state of the servers you have access to, without their files, console, startup variables or the commands they run.',
+            self::CLIENT_WRITE => 'Manage the servers you have access to, including reading their files, backups, console output and startup variables, which can hold passwords.',
             self::ADMIN_READ => 'Read any resource on the Panel using the application API.',
             self::ADMIN_WRITE => 'Create, modify, and delete any resource on the Panel using the application API.',
         ];

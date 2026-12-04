@@ -28,9 +28,9 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
      * is gated separately, on the include rather than the route, by
      * RestrictOAuthCredentialIncludes.
      *
-     * File contents, file and backup downloads and console output are not here: they
-     * hand over what a server holds, secrets included, and are listed in
-     * AuthenticateOAuthScopes::WRITE_GET_ROUTES instead.
+     * File contents, file and backup downloads, console output and the startup
+     * configuration are not here: they hand over what a server holds, secrets
+     * included, and are listed in AuthenticateOAuthScopes::WRITE_GET_ROUTES instead.
      */
     private const KNOWN_READ = [
         'api/client',
@@ -49,7 +49,6 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
         'api/client/servers/{}/users/{}',
         'api/client/servers/{}/backups',
         'api/client/servers/{}/backups/{}',
-        'api/client/servers/{}/startup',
     ];
 
     /**

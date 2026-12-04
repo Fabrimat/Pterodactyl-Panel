@@ -41,6 +41,12 @@ class AuthenticateOAuthScopes
      * - Reading a file's contents or the console output hands over what the server holds,
      *   which routinely includes credentials: database passwords and API tokens in config
      *   files, RCON passwords, tokens echoed to the console.
+     * - Reading the startup configuration returns every user-viewable variable's value,
+     *   and for some eggs one of them is a password, such as Rust's RCON_PASS.
+     *
+     * The same values embedded in responses that are otherwise reads (a server's
+     * variables and invocation, schedule task commands, activity properties) are
+     * withheld from a read-only token by OAuthScopeAcl::withholdsServerSecrets().
      *
      * Listing a directory stays a read: it returns names, sizes and modes, never contents.
      */
@@ -51,6 +57,7 @@ class AuthenticateOAuthScopes
         'api/client/servers/{server}/files/download',
         'api/client/servers/{server}/backups/{backup}/download',
         'api/client/servers/{server}/logs',
+        'api/client/servers/{server}/startup',
     ];
 
     /**

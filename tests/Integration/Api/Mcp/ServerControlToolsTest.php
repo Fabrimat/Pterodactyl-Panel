@@ -5,6 +5,7 @@ namespace Pterodactyl\Tests\Integration\Api\Mcp;
 use Mockery\MockInterface;
 use Illuminate\Http\Request;
 use Pterodactyl\Models\Permission;
+use Pterodactyl\Models\ServerVariable;
 use Pterodactyl\Services\Mcp\EndpointRegistry;
 use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
 use Pterodactyl\Services\Nodes\NodeFeatureService;
@@ -143,9 +144,34 @@ class ServerControlToolsTest extends McpIntegrationTestCase
     }
 
     /**
-     * Every tool that returns a file's contents or a signed download link needs the write
-     * scope: none of them is offered to a read-only token, and each is annotated
-     * destructive. Listing a directory returns no contents and stays a read.
+     * The server view tool stays a read, but a read-only token sees its startup command
+     * with every variable value hidden and no variables, the same as over REST.
+     */
+    public function testServerViewToolWithholdsVariableValuesFromAReadOnlyToken(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+
+        $variable = $server->egg->variables()->where('user_viewable', true)->firstOrFail();
+        ServerVariable::query()->updateOrCreate(
+            ['server_id' => $server->id, 'variable_id' => $variable->id],
+            ['variable_value' => 'rcon-s3cret-value']
+        );
+        $server->forceFill(['startup' => 'java -jar {{' . $variable->env_variable . '}}'])->save();
+
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $result = $this->toolResult('panel_client_servers_view', ['serverId' => $server->uuid]);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $this->assertStringNotContainsString('rcon-s3cret-value', $result['content'][0]['text']);
+        $this->assertStringContainsString('[hidden]', $this->decodeContent($result)['attributes']['invocation']);
+    }
+
+    /**
+     * Every tool that returns a file's contents, a signed download link or the startup
+     * variables needs the write scope: none of them is offered to a read-only token, and
+     * each is annotated destructive. Listing a directory returns no contents and stays a
+     * read.
      */
     public function testToolsThatHandOverFileContentsNeedTheWriteScope(): void
     {
@@ -154,6 +180,7 @@ class ServerControlToolsTest extends McpIntegrationTestCase
             'panel_client_servers_files_download',
             'panel_client_servers_files_fetch',
             'panel_client_servers_backups_download',
+            'panel_client_servers_startup_view',
         ];
 
         [$user] = $this->generateTestAccount();
