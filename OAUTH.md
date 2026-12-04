@@ -44,13 +44,29 @@ the method:
   and `GET /api/client/servers/{server}/logs` the recent console output. Both
   routinely carry secrets: database passwords and API tokens in config files,
   RCON passwords, tokens echoed to the console.
+* `GET /api/client/servers/{server}/startup` returns the value of every
+  user-viewable startup variable, and for some eggs one of them is a password,
+  such as Rust's `RCON_PASS`.
 
-A `client:read` token can still list servers, read their power state and
+The same values also appear inside responses that are otherwise reads. A
+`client:read` token gets those responses with the values withheld:
+
+* a server, in the listing or on its own: no `variables` relationship, and the
+  `invocation` startup command with every variable shown as `[hidden]`, the
+  same as for a subuser without `startup.read`;
+* a schedule's tasks: the payload of a `command` task is `[hidden]` (power and
+  backup tasks are shown as they are);
+* server and account activity: the recorded values are `[hidden]`: `old` and
+  `new` on `server:startup.edit`, `command` on `server:console.command`,
+  `payload` on `server:task.create` and `server:task.update`, and `url` on
+  `server:file.pull`. The entry itself, what happened, when and by whom, is
+  still shown.
+
+With that, a `client:read` token can list servers and read their power state and
 resource usage, browse directory listings (names, sizes and modes, never
 contents), and read schedules, backups, databases without their passwords,
-subusers and activity. It can also read a server's startup variables, which are
-part of the server's own description: for some eggs those include a password,
-such as Rust's `RCON_PASS`, so `client:read` is not free of secrets.
+subusers and activity, without any of the values above. A token that also holds
+`client:write` sees them all, as an API key or a browser session does.
 
 The same rule is applied on the application API, where each request declares the
 permission it requires. Reading a node's configuration is a `GET` that discloses

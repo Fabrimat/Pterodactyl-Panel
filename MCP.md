@@ -75,7 +75,8 @@ maintain.
 That server also had a `PANEL_MCP_READ_ONLY` switch, which is gone with it. An
 OAuth token granted only `client:read` and `admin:read` gets a read-only tool
 set and is the replacement. That set does not read file contents, download
-links or console output, which need `client:write` (see [`OAUTH.md`](OAUTH.md)). There is no equivalent for an API key: a key is
+links, console output or startup variables, which need `client:write` (see
+[`OAUTH.md`](OAUTH.md)). There is no equivalent for an API key: a key is
 unscoped, so a caller holding one gets every tool the account can reach.
 
 ## What tools you get
@@ -97,7 +98,9 @@ data and the Application API has never split the two.
 
 An OAuth access token narrows this further by its granted scopes: `client:read`
 and `client:write` gate the client tools by whether they read or write (reading
-file contents, signed download links and console output count as writes),
+file contents, signed download links, console output and startup variables count
+as writes, and the read tools withhold variable values and recorded commands
+from a read-only token),
 `admin:read` and `admin:write` do the same for the admin tools, and the two
 admin scopes are unavailable to a token issued to a non-administrator to begin
 with. See the scopes table in [`OAUTH.md`](OAUTH.md).
@@ -172,7 +175,8 @@ again.
   so a client that respects those hints asks for confirmation before calling
   it. That covers every non-`GET` request, the `GET` routes that hand out
   capability or what a server holds (the upload URL, the websocket token, file
-  contents, file and backup download links and console output; see
+  contents, file and backup download links, console output and startup
+  variables; see
   [`OAUTH.md`](OAUTH.md)), and any composite tool with such a request among its
   steps. A tool that only reads a file or the console is marked destructive for
   that reason, not because it changes anything.
