@@ -86,8 +86,10 @@ class FileController extends ClientApiController
             $this->nodeFeatureService->assertSupports($server->node, NodeFeatureService::FEATURE_FOLDER_DOWNLOAD);
         }
 
+        $expiresAt = CarbonImmutable::now()->addMinutes(15);
+
         $token = $this->jwtService
-            ->setExpiresAt(CarbonImmutable::now()->addMinutes(15))
+            ->setExpiresAt($expiresAt)
             ->setUser($request->user())
             ->setClaims([
                 'file_path' => rawurldecode($request->get('file')),
@@ -106,6 +108,9 @@ class FileController extends ClientApiController
                     $server->node->getConnectionAddress(),
                     $token->toString()
                 ),
+                // Additive: the browser only reads "url", while an API or MCP caller that
+                // hands the link on needs to know how long it has before Wings refuses it.
+                'expires_at' => $expiresAt->toAtomString(),
             ],
         ];
     }
