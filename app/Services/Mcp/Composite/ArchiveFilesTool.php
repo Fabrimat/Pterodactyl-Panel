@@ -25,13 +25,21 @@ class ArchiveFilesTool extends CompositeTool
 
         $compress = $this->dispatcher->step($row, 'compress', $server + ['root' => $root, 'files' => $files], $request);
         if (!self::succeeded($compress)) {
-            return $this->refused('compress', $compress);
+            // A 5xx usually means the daemon or a proxy gave up waiting, not that nothing
+            // happened: Wings can still be writing the archive. Say so, or a model would
+            // retry and leave a second archive behind.
+            return $this->refused('compress', $compress, $compress->getStatusCode() >= 500
+                ? ['hint' => 'The archive may still be created. List root before retrying.']
+                : []);
         }
 
         $archive = self::decode($compress)['attributes'] ?? null;
         $name = is_array($archive) ? ($archive['name'] ?? null) : null;
 
-        if (!is_string($name) || $name === '' || str_contains($name, '/')) {
+        // The name comes from the daemon and becomes part of the path the download link is
+        // signed for, so it has to be one plain path segment and nothing else.
+        if (!is_string($name) || $name === '' || $name === '.' || $name === '..'
+            || str_contains($name, '/') || str_contains($name, "\0")) {
             return $this->dispatcher->json([
                 'step' => 'compress',
                 'status' => 502,
@@ -52,7 +60,7 @@ class ArchiveFilesTool extends CompositeTool
             ],
         ];
 
-        $download = $this->dispatcher->step($row, 'download', $server + ['file' => $path], $request);
+        $download = $this->dispatcher->step($row, 'download', $server + ['file' => self::encodeForDownload($path)], $request);
 
         // The archive exists at this point whatever happens next, so a refused download
         // link is reported alongside it rather than as a failure of the whole call: a

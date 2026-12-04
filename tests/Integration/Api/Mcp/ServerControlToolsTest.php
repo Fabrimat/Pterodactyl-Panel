@@ -97,6 +97,21 @@ class ServerControlToolsTest extends McpIntegrationTestCase
         $this->assertSame(403, $this->decodeContent($result)['status']);
     }
 
+    public function testAReadOnlyOAuthTokenCanReadTheConsoleEndToEnd(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $this->mock(DaemonServerRepository::class, function (MockInterface $mock) {
+            $mock->expects('setServer->getConsoleLogs')->with(100)->andReturn(['ready']);
+        });
+
+        $result = $this->toolResult('panel_client_servers_console_logs', ['serverId' => $server->uuid]);
+
+        $this->assertArrayNotHasKey('isError', $result);
+        $this->assertSame(['ready'], $this->decodeContent($result)['attributes']['lines']);
+    }
+
     /**
      * Reading the console backlog changes nothing, so it is offered to a read-only token
      * and annotated read-only, while the power and command tools that act on the server

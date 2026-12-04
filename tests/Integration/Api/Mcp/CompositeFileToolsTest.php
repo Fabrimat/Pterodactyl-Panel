@@ -4,10 +4,12 @@ namespace Pterodactyl\Tests\Integration\Api\Mcp;
 
 use Mockery\MockInterface;
 use Pterodactyl\Models\Permission;
+use GuzzleHttp\Exception\TransferException;
 use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
 use Pterodactyl\Services\Nodes\NodeFeatureService;
 use Pterodactyl\Repositories\Wings\DaemonFileRepository;
 use Pterodactyl\Repositories\Wings\DaemonConfigurationRepository;
+use Pterodactyl\Exceptions\Http\Connection\DaemonConnectionException;
 
 /**
  * panel_client_servers_files_fetch and panel_client_servers_files_archive chain several
@@ -211,6 +213,7 @@ class CompositeFileToolsTest extends McpIntegrationTestCase
         return [
             'a parent directory segment' => [['file' => '/../../etc/passwd'], '".." segment'],
             'a nested parent segment' => [['file' => '/world/../../secret'], '".." segment'],
+            'a percent-encoded parent segment' => [['file' => '/%2e%2e/secret'], '".." segment'],
             'a NUL byte' => [['file' => "/server.properties\0.txt"], 'NUL byte'],
             'no path at all' => [['file' => ''], 'non-empty string'],
             'a non-string path' => [['file' => ['/a']], 'non-empty string'],
@@ -305,8 +308,112 @@ class CompositeFileToolsTest extends McpIntegrationTestCase
             'files as a map' => [['files' => ['a' => 'world']], 'non-empty list'],
             'a parent segment in a file' => [['files' => ['../other-server']], '".." segment'],
             'a parent segment in the root' => [['root' => '/..', 'files' => ['x']], '".." segment'],
+            'a percent-encoded parent segment in the root' => [['root' => '/%2E%2e', 'files' => ['x']], '".." segment'],
             'a file naming the root itself' => [['files' => ['/']], 'not the directory'],
         ];
+    }
+
+    /**
+     * FileController::download() rawurldecode()s its path because the browser encodes
+     * each segment. The tool encodes the same way, so the link is signed for exactly the
+     * file it looked up, even one whose name holds a literal "%".
+     */
+    public function testFetchSignsTheExactPathOfAFileWithAPercentInItsName(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $this->mockFiles([$this->entry('50%25 off.txt', 3, 'text/plain')], '/sale');
+
+        $decoded = $this->fetch($server->uuid, ['file' => '/sale/50%25 off.txt']);
+
+        parse_str((string) parse_url($decoded['download']['url'], PHP_URL_QUERY), $query);
+        $claims = json_decode(base64_decode(strtr(explode('.', $query['token'])[1], '-_', '+/')), true);
+
+        $this->assertSame('/sale/50%25 off.txt', $claims['file_path']);
+    }
+
+    /**
+     * The design rests on every step passing the REST API's own scope check, so this
+     * runs the read-only tool end to end with a read-only OAuth token rather than only
+     * checking that the tool is listed for one.
+     */
+    public function testAReadOnlyOAuthTokenCanRunFetchEndToEnd(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_READ]);
+
+        $files = $this->mockFiles([$this->entry('eula.txt', 9, 'text/plain')]);
+        $files->expects('getContent')->andReturn('eula=true');
+
+        $decoded = $this->fetch($server->uuid, ['file' => '/eula.txt', 'include_content' => true]);
+
+        $this->assertSame('eula=true', $decoded['content']);
+        $this->assertArrayHasKey('url', $decoded['download']);
+    }
+
+    /**
+     * client:write does not imply client:read, and the REST API checks each request on
+     * its own, so archiving (a write) followed by signing the link (a read) is only
+     * offered to a token holding both. Otherwise the link would be refused every time,
+     * leaving an archive behind on each call.
+     */
+    public function testArchiveNeedsBothTheWriteAndTheReadScope(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsOAuthUser($user, [OAuthScopeAcl::CLIENT_WRITE]);
+
+        $this->assertNotContains('panel_client_servers_files_archive', $this->toolNames());
+
+        $this->mock(DaemonFileRepository::class)->shouldNotReceive('compressFiles');
+
+        $response = $this->callTool('panel_client_servers_files_archive', ['serverId' => $server->uuid, 'files' => ['world']])->assertOk();
+        $response->assertJsonPath('error.code', -32602);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unusableArchiveNameDataProvider')]
+    public function testArchiveWithAnUnusableNameFromTheDaemonIsReportedWithoutSigningALink(string $name): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $files = $this->mock(DaemonFileRepository::class);
+        $files->shouldReceive('setServer')->andReturnSelf();
+        $files->expects('compressFiles')->andReturn($this->entry($name, 10, 'application/gzip'));
+
+        $result = $this->toolResult('panel_client_servers_files_archive', ['serverId' => $server->uuid, 'files' => ['world']]);
+
+        $this->assertTrue($result['isError']);
+        $decoded = $this->decodeContent($result);
+        $this->assertSame('compress', $decoded['step']);
+        $this->assertStringContainsString('list the folder', $decoded['errors'][0]['detail']);
+        $this->assertArrayNotHasKey('download', $decoded);
+    }
+
+    public static function unusableArchiveNameDataProvider(): array
+    {
+        return [['..'], ['.'], ['../escape.tar.gz'], ["archive\0.tar.gz"], ['']];
+    }
+
+    /**
+     * A daemon that times out compressing a large folder can still finish writing the
+     * archive, so the failure says to look before retrying.
+     */
+    public function testArchiveTimingOutOnTheDaemonSaysTheArchiveMayStillAppear(): void
+    {
+        [$user, $server] = $this->generateTestAccount();
+        $this->actingAsApiKeyUser($user);
+
+        $files = $this->mock(DaemonFileRepository::class);
+        $files->shouldReceive('setServer')->andReturnSelf();
+        $files->expects('compressFiles')->andThrow(new DaemonConnectionException(new TransferException('timed out')));
+
+        $result = $this->toolResult('panel_client_servers_files_archive', ['serverId' => $server->uuid, 'files' => ['world']]);
+
+        $this->assertTrue($result['isError']);
+        $decoded = $this->decodeContent($result);
+        $this->assertGreaterThanOrEqual(500, $decoded['status']);
+        $this->assertStringContainsString('may still be created', $decoded['hint']);
     }
 
     /**

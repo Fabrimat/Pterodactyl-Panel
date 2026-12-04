@@ -77,7 +77,7 @@ class FetchFileTool extends CompositeTool
         // node advertising the folder-download feature can do. The download endpoint
         // checks that itself and refuses with a message naming the node otherwise.
         $download = $this->dispatcher->step($row, 'download', $server + [
-            'file' => $file,
+            'file' => self::encodeForDownload($file),
             'directory' => $isDirectory ? 1 : null,
         ], $request);
 

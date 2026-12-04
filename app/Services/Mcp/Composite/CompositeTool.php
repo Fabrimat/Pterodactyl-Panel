@@ -120,7 +120,9 @@ abstract class CompositeTool
                 continue;
             }
 
-            if ($segment === '..') {
+            // Checked decoded as well: the download endpoint rawurldecode()s its path, so
+            // a "%2e%2e" would otherwise turn into ".." after this check had passed it.
+            if ($segment === '..' || rawurldecode($segment) === '..') {
                 throw new \InvalidArgumentException(sprintf('The "%s" argument may not contain a ".." segment. Paths are relative to the server\'s own directory and cannot leave it.', $key));
             }
 
@@ -128,6 +130,17 @@ abstract class CompositeTool
         }
 
         return $segments;
+    }
+
+    /**
+     * A path in the form the download endpoint expects it: FileController::download()
+     * rawurldecode()s the "file" it is given, because the browser encodes each segment
+     * before sending it. Encoding the same way here makes that decode give back exactly
+     * the path this tool checked, so a file named "50%25.txt" is not signed as "50%.txt".
+     */
+    protected static function encodeForDownload(string $path): string
+    {
+        return implode('/', array_map('rawurlencode', explode('/', $path)));
     }
 
     /**
