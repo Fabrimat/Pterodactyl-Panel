@@ -35,6 +35,32 @@ class DaemonServerRepository extends DaemonRepository
     }
 
     /**
+     * Returns up to the given number of the most recent lines of a server's console
+     * output. Wings clamps the count to 100 on its own side, whatever is asked for.
+     *
+     * @return string[]
+     *
+     * @throws DaemonConnectionException
+     */
+    public function getConsoleLogs(int $lines): array
+    {
+        Assert::isInstanceOf($this->server, Server::class);
+
+        try {
+            $response = $this->getHttpClient()->get(
+                sprintf('/api/servers/%s/logs', $this->server->uuid),
+                ['query' => ['size' => $lines]]
+            );
+        } catch (TransferException $exception) {
+            throw new DaemonConnectionException($exception);
+        }
+
+        $data = json_decode($response->getBody()->__toString(), true)['data'] ?? [];
+
+        return is_array($data) ? array_values(array_filter($data, 'is_string')) : [];
+    }
+
+    /**
      * Creates a new server on the Wings daemon.
      *
      * @throws DaemonConnectionException

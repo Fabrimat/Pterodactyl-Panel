@@ -61,6 +61,12 @@ class ToolCatalog
      */
     protected function allows(array $row, User $user, mixed $token): bool
     {
+        // A composite row that declares no steps has nothing it could be checked against,
+        // so it is never offered rather than being waved through as a read by default.
+        if (EndpointRegistry::routes($row) === []) {
+            return false;
+        }
+
         $application = ($row['api'] ?? null) === 'application';
 
         // The application API is administrators only, re-checked on every request by the
@@ -82,34 +88,73 @@ class ToolCatalog
             return true;
         }
 
-        $read = self::isRead($row);
-
-        $scope = match (true) {
-            $application && $read => OAuthScopeAcl::ADMIN_READ,
-            $application => OAuthScopeAcl::ADMIN_WRITE,
-            $read => OAuthScopeAcl::CLIENT_READ,
-            default => OAuthScopeAcl::CLIENT_WRITE,
-        };
-
-        if (!OAuthScopeAcl::tokenCan($token, $scope)) {
-            return false;
+        // Every scope any route of the row needs has to be held, not only the strongest:
+        // client:write does not imply client:read, and the REST API checks each request's
+        // own scope, so a composite needing a read and a write step (archiving, then
+        // signing the archive's download link) is only usable by a token holding both.
+        foreach (self::scopes($row) as $scope) {
+            if (!OAuthScopeAcl::tokenCan($token, $scope)) {
+                return false;
+            }
         }
 
         // The routes that hand out or replace account credentials are refused for OAuth
         // tokens by the client API middleware. Deriving the list from that constant rather
         // than keeping a second copy is what stops the two from drifting apart and leaving
         // a tool advertised that the Panel would never actually run.
-        return !Str::startsWith(self::uri($row), AuthenticateOAuthScopes::PROTECTED_ROUTES);
+        //
+        // Every route a composite row can reach is checked, not just one of them, so that
+        // a composite could never be used to smuggle a credential route in behind a step
+        // that would have been allowed on its own.
+        foreach (self::uris($row) as $uri) {
+            if (Str::startsWith($uri, AuthenticateOAuthScopes::PROTECTED_ROUTES)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
-     * The route URI a row resolves to, in the form the router stores it in.
+     * The route URIs a row resolves to, in the form the router stores them in. One for
+     * an ordinary row, one per step for a composite row.
      *
      * @param array<string, mixed> $row
+     *
+     * @return array<int, string>
      */
-    protected static function uri(array $row): string
+    protected static function uris(array $row): array
     {
-        return ltrim(EndpointRegistry::basePath($row), '/') . ($row['path'] ?? '');
+        return array_map(
+            fn (array $route) => ltrim(EndpointRegistry::basePath($row), '/') . $route['path'],
+            EndpointRegistry::routes($row)
+        );
+    }
+
+    /**
+     * The distinct OAuth scopes the routes of a row require, one per route, the way the
+     * REST API would ask for them request by request.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array<int, string>
+     */
+    protected static function scopes(array $row): array
+    {
+        $application = ($row['api'] ?? null) === 'application';
+
+        $scopes = array_map(function (array $route) use ($row, $application) {
+            $read = self::isRead(['api' => $row['api'] ?? null, 'scope' => $row['scope'] ?? null] + $route);
+
+            return match (true) {
+                $application && $read => OAuthScopeAcl::ADMIN_READ,
+                $application => OAuthScopeAcl::ADMIN_WRITE,
+                $read => OAuthScopeAcl::CLIENT_READ,
+                default => OAuthScopeAcl::CLIENT_WRITE,
+            };
+        }, EndpointRegistry::routes($row));
+
+        return array_values(array_unique($scopes));
     }
 
     /**
@@ -124,15 +169,28 @@ class ToolCatalog
      */
     protected static function isRead(array $row): bool
     {
-        if (strtoupper((string) ($row['method'] ?? 'GET')) !== 'GET') {
-            return false;
+        // A composite row is a read only when every one of its steps is. One write step,
+        // such as the compress request behind the archive tool, makes the whole tool a
+        // write, for scope and annotations alike.
+        foreach (EndpointRegistry::routes($row) as $route) {
+            if ($route['method'] !== 'GET') {
+                return false;
+            }
+
+            if (($row['api'] ?? null) === 'application') {
+                if (($row['scope'] ?? null) === 'write') {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (AuthenticateOAuthScopes::isWriteRoute(ltrim(EndpointRegistry::basePath($row), '/') . $route['path'])) {
+                return false;
+            }
         }
 
-        if (($row['api'] ?? null) === 'application') {
-            return ($row['scope'] ?? null) !== 'write';
-        }
-
-        return !AuthenticateOAuthScopes::isWriteRoute(self::uri($row));
+        return true;
     }
 
     /**
@@ -144,9 +202,12 @@ class ToolCatalog
      */
     public static function describe(array $row): array
     {
+        // "input" is only used by composite rows, whose arguments are not forwarded to a
+        // single request verbatim and so belong to neither the query nor the body.
         $properties = array_merge(
             $row['path_params'] ?? [],
             $row['query'] ?? [],
+            $row['input'] ?? [],
             ($row['body_type'] ?? null) === 'text'
                 ? [($row['text_field'] ?? 'content') => ['type' => 'string', 'description' => 'Raw contents to send as the request body.']]
                 : ($row['body'] ?? [])

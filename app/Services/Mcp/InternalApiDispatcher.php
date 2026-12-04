@@ -16,6 +16,17 @@ class InternalApiDispatcher
     protected const JSON_FLAGS = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
 
     /**
+     * The handlers behind the composite rows of the endpoint table, keyed by the value of
+     * a row's "composite" key. A composite tool chains several existing REST requests
+     * into one call, such as compressing files and then signing a download link for the
+     * archive, and runs each of them through step() rather than doing anything itself.
+     */
+    public const COMPOSITES = [
+        'files_fetch' => Composite\FetchFileTool::class,
+        'files_archive' => Composite\ArchiveFilesTool::class,
+    ];
+
+    /**
      * Runs a single row of the endpoint table against the REST API of the Panel and
      * returns the MCP CallToolResult describing what came back.
      *
@@ -34,7 +45,80 @@ class InternalApiDispatcher
      */
     public function call(array $row, array $arguments, Request $request): array
     {
+        if (isset($row['composite'])) {
+            $handler = self::COMPOSITES[$row['composite']] ?? null;
+
+            if ($handler === null) {
+                throw new \LogicException(sprintf('The tool "%s" names a composite handler "%s" that does not exist.', $row['name'] ?? '', $row['composite']));
+            }
+
+            /** @var Composite\CompositeTool $tool */
+            $tool = app($handler);
+
+            return $tool->call($row, $arguments, $request);
+        }
+
         return $this->result($row, $this->dispatch($this->build($row, $arguments, $request)));
+    }
+
+    /**
+     * Runs one step a composite row declares against the REST API of the Panel, exactly as
+     * an ordinary row's request is run: built by build() and handed to the HTTP kernel, so
+     * it passes the same authentication, permission checks and validation. A step the row
+     * does not declare is refused, which is what keeps EndpointRegistry::routes() an honest
+     * list of everything a composite tool can reach, and therefore what ToolCatalog checks
+     * scopes against.
+     *
+     * The arguments are the ones the composite handler built for this step, not the ones
+     * the caller sent: only the keys the step lists under "query" or "body" are forwarded.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed> $arguments
+     *
+     * @throws \InvalidArgumentException
+     */
+    public function step(array $row, string $step, array $arguments, Request $request): Response
+    {
+        $definition = $row['steps'][$step] ?? null;
+
+        if (!is_array($definition)) {
+            throw new \LogicException(sprintf('The tool "%s" has no step named "%s".', $row['name'] ?? '', $step));
+        }
+
+        return $this->dispatch($this->build([
+            'name' => $row['name'] ?? null,
+            'api' => $row['api'] ?? null,
+            'method' => $definition['method'] ?? 'GET',
+            'path' => $definition['path'] ?? '',
+            'path_params' => $row['path_params'] ?? [],
+            'query' => array_fill_keys($definition['query'] ?? [], []),
+            'body' => array_fill_keys($definition['body'] ?? [], []),
+        ], $arguments, $request));
+    }
+
+    /**
+     * The status and sanitised "errors" of a response the Panel refused, in the same shape
+     * an ordinary row reports a refusal with. See errors() for what is let through.
+     *
+     * @return array{status: int, errors: mixed}
+     */
+    public function refusal(Response $response): array
+    {
+        return [
+            'status' => $response->getStatusCode(),
+            'errors' => $this->errors((string) $response->getContent()),
+        ];
+    }
+
+    /**
+     * A CallToolResult carrying the given value encoded the same way every JSON result of
+     * this dispatcher is.
+     *
+     * @return array<string, mixed>
+     */
+    public function json(mixed $value, bool $error = false): array
+    {
+        return $this->content(json_encode($value, self::JSON_FLAGS), $error);
     }
 
     /**

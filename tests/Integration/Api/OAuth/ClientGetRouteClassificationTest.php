@@ -27,6 +27,10 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
      * The databases route is a read only without its password include. That include
      * is gated separately, on the include rather than the route, by
      * RestrictOAuthCredentialIncludes.
+     *
+     * File contents, file and backup downloads, console output and the startup
+     * configuration are not here: they hand over what a server holds, secrets
+     * included, and are listed in AuthenticateOAuthScopes::WRITE_GET_ROUTES instead.
      */
     private const KNOWN_READ = [
         'api/client',
@@ -38,8 +42,6 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
         'api/client/servers/{}/activity',
         'api/client/servers/{}/databases',
         'api/client/servers/{}/files/list',
-        'api/client/servers/{}/files/contents',
-        'api/client/servers/{}/files/download',
         'api/client/servers/{}/schedules',
         'api/client/servers/{}/schedules/{}',
         'api/client/servers/{}/network/allocations',
@@ -47,8 +49,6 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
         'api/client/servers/{}/users/{}',
         'api/client/servers/{}/backups',
         'api/client/servers/{}/backups/{}',
-        'api/client/servers/{}/backups/{}/download',
-        'api/client/servers/{}/startup',
     ];
 
     /**

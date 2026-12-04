@@ -12,6 +12,7 @@ use Illuminate\Container\Container;
 use Pterodactyl\Models\EggVariable;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\NullResource;
+use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
 use Pterodactyl\Services\Servers\StartupCommandService;
 
 class ServerTransformer extends BaseClientTransformer
@@ -65,7 +66,12 @@ class ServerTransformer extends BaseClientTransformer
                 'threads' => $server->threads,
                 'oom_disabled' => $server->oom_disabled,
             ],
-            'invocation' => $service->handle($server, !$user->can(Permission::ACTION_STARTUP_READ, $server)),
+            // A read-only OAuth token sees the command with every variable value hidden,
+            // the same as a subuser without startup.read: variables can hold passwords.
+            'invocation' => $service->handle(
+                $server,
+                !$user->can(Permission::ACTION_STARTUP_READ, $server) || OAuthScopeAcl::withholdsServerSecrets()
+            ),
             'docker_image' => $server->image,
             'egg_features' => $server->egg->inherit_features,
             'feature_limits' => [
@@ -115,7 +121,12 @@ class ServerTransformer extends BaseClientTransformer
      */
     public function includeVariables(Server $server): Collection|NullResource
     {
-        if (!$this->request->user()->can(Permission::ACTION_STARTUP_READ, $server)) {
+        // Variable values can hold passwords (Rust's RCON_PASS, for one), so a read-only
+        // OAuth token is withheld them the way the startup route itself is.
+        if (
+            !$this->request->user()->can(Permission::ACTION_STARTUP_READ, $server)
+            || OAuthScopeAcl::withholdsServerSecrets()
+        ) {
             return $this->null();
         }
 

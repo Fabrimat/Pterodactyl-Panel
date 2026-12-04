@@ -53,4 +53,26 @@ class EndpointRegistry
     {
         return ($row['api'] ?? null) === 'application' ? '/api/application' : '/api/client';
     }
+
+    /**
+     * Every Panel route a row makes a request against, as method and path pairs relative
+     * to basePath(). An ordinary row has exactly one. A composite row (one carrying
+     * "composite" and "steps") has one per step, and those steps are the only requests
+     * its handler is able to make: InternalApiDispatcher::step() refuses a step the row
+     * does not declare, so this list is the complete set of routes such a tool can
+     * reach, and is what scope and credential-route checks are applied to.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array<int, array{method: string, path: string}>
+     */
+    public static function routes(array $row): array
+    {
+        $steps = isset($row['composite']) ? (array) ($row['steps'] ?? []) : [$row];
+
+        return array_values(array_map(fn (array $step) => [
+            'method' => strtoupper((string) ($step['method'] ?? 'GET')),
+            'path' => (string) ($step['path'] ?? ''),
+        ], $steps));
+    }
 }

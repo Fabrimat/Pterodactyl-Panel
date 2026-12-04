@@ -3,6 +3,7 @@
 namespace Pterodactyl\Transformers\Api\Client;
 
 use Pterodactyl\Models\Task;
+use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
 
 class TaskTransformer extends BaseClientTransformer
 {
@@ -20,7 +21,12 @@ class TaskTransformer extends BaseClientTransformer
             'id' => $model->id,
             'sequence_id' => $model->sequence_id,
             'action' => $model->action,
-            'payload' => $model->payload,
+            // A command task's payload is a console command, which can carry a password
+            // (an RCON or an op command, say), so a read-only OAuth token is withheld it
+            // the way it is withheld the console itself.
+            'payload' => $model->action === Task::ACTION_COMMAND && OAuthScopeAcl::withholdsServerSecrets()
+                ? '[hidden]'
+                : $model->payload,
             'time_offset' => $model->time_offset,
             'is_queued' => $model->is_queued,
             'continue_on_failure' => $model->continue_on_failure,

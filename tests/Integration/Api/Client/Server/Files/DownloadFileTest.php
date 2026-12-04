@@ -2,6 +2,7 @@
 
 namespace Pterodactyl\Tests\Integration\Api\Client\Server\Files;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Response;
 use Pterodactyl\Models\Permission;
 use Pterodactyl\Services\Nodes\NodeJWTService;
@@ -29,6 +30,29 @@ class DownloadFileTest extends ClientApiIntegrationTestCase
             ->getJson($this->link($server, 'files/download') . '?file=/test.txt')
             ->assertOk()
             ->assertJsonStructure(['object', 'attributes' => ['url']]);
+    }
+
+    /**
+     * The signed link carries the moment Wings will stop honouring it, for callers that
+     * hand the link on rather than following it straight away.
+     */
+    public function testDownloadReportsWhenTheSignedUrlExpires(): void
+    {
+        [$user, $server] = $this->generateTestAccount([Permission::ACTION_FILE_READ_CONTENT]);
+
+        $this->mockNodeFeatures([]);
+
+        $expiresAt = $this->actingAs($user)
+            ->getJson($this->link($server, 'files/download') . '?file=/test.txt')
+            ->assertOk()
+            ->assertJsonStructure(['object', 'attributes' => ['url', 'expires_at']])
+            ->json('attributes.expires_at');
+
+        $this->assertEqualsWithDelta(
+            CarbonImmutable::now()->addMinutes(15)->getTimestamp(),
+            CarbonImmutable::parse($expiresAt)->getTimestamp(),
+            60
+        );
     }
 
     /**

@@ -2,11 +2,14 @@
 
 namespace Pterodactyl\Transformers\Api\Application;
 
+use Pterodactyl\Models\ApiKey;
 use Pterodactyl\Models\Server;
 use League\Fractal\Resource\Item;
+use Illuminate\Support\Facades\Auth;
 use League\Fractal\Resource\Collection;
 use League\Fractal\Resource\NullResource;
 use Pterodactyl\Services\Acl\Api\AdminAcl;
+use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
 use Pterodactyl\Services\Servers\EnvironmentService;
 
 class ServerTransformer extends BaseTransformer
@@ -50,6 +53,8 @@ class ServerTransformer extends BaseTransformer
      */
     public function transform(Server $server): array
     {
+        $withhold = $this->withholdsServerSecrets();
+
         return [
             'id' => $server->getKey(),
             'external_id' => $server->external_id,
@@ -80,16 +85,45 @@ class ServerTransformer extends BaseTransformer
             'nest' => $server->nest_id,
             'egg' => $server->egg_id,
             'container' => [
-                'startup_command' => $server->startup,
+                // The startup command can carry literal values, and the environment holds
+                // every variable's value, some of which are passwords such as RCON_PASS.
+                // A caller that may only read servers sees the keys but not the values.
+                'startup_command' => $withhold ? '[hidden]' : $server->startup,
                 'image' => $server->image,
                 // This field is deprecated, please use "status".
                 'installed' => $server->isInstalled() ? 1 : 0,
-                'environment' => $this->environmentService->handle($server),
+                'environment' => $withhold
+                    ? array_map(fn () => '[hidden]', $this->environmentService->handle($server))
+                    : $this->environmentService->handle($server),
                 'skip_scripts' => $server->skip_scripts,
             ],
             $server->getUpdatedAtColumn() => $this->formatTimestamp($server->updated_at),
             $server->getCreatedAtColumn() => $this->formatTimestamp($server->created_at),
         ];
+    }
+
+    /**
+     * Whether the caller may read servers but not write them, and so must not be shown
+     * the values a server holds in its startup configuration. That is an OAuth token
+     * with admin:read but not admin:write, or a legacy application API key whose servers
+     * permission is read-only. An account API key of an administrator is unscoped, and
+     * the browser never reaches this API, so neither is withheld anything.
+     */
+    protected function withholdsServerSecrets(): bool
+    {
+        /** @var \Pterodactyl\Models\User|null $user */
+        $user = isset($this->request) ? $this->request->user() : Auth::user();
+        $token = $user?->currentAccessToken();
+
+        if (OAuthScopeAcl::isOAuthRequest()) {
+            return !OAuthScopeAcl::tokenCan($token, OAuthScopeAcl::ADMIN_WRITE);
+        }
+
+        if ($token instanceof ApiKey && $token->key_type === ApiKey::TYPE_APPLICATION) {
+            return !AdminAcl::check($token, AdminAcl::RESOURCE_SERVERS, AdminAcl::WRITE);
+        }
+
+        return false;
     }
 
     /**
@@ -179,7 +213,7 @@ class ServerTransformer extends BaseTransformer
      */
     public function includeVariables(Server $server): Collection|NullResource
     {
-        if (!$this->authorize(AdminAcl::RESOURCE_SERVERS)) {
+        if (!$this->authorize(AdminAcl::RESOURCE_SERVERS) || $this->withholdsServerSecrets()) {
             return $this->null();
         }
 

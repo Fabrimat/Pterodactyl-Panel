@@ -1993,7 +1993,7 @@ return [
     ],
     [
         'name' => 'panel_client_servers_resources',
-        'description' => "Fetch a server's live resource usage (CPU, memory, disk, network) and power state.",
+        'description' => "Fetch a server's live resource usage (CPU, memory, disk, network) and its power state. attributes.current_state is one of offline, starting, running or stopping; use it to confirm the outcome of panel_client_servers_power. Cached by the Panel for up to 20 seconds.",
         'api' => 'client',
         'method' => 'GET',
         'path' => '/servers/{serverId}/resources',
@@ -2049,8 +2049,32 @@ return [
         ],
     ],
     [
+        'name' => 'panel_client_servers_console_logs',
+        'description' => "Read the most recent lines of a server's console output, as Wings keeps them in the container log: the same backlog the browser console shows on opening. Use it to read the output of a command sent with panel_client_servers_command (allow a moment for the server to respond). Lines are returned raw, ANSI colour codes included. Requires the websocket.connect permission, the same one opening the console in the Panel needs.",
+        'api' => 'client',
+        'method' => 'GET',
+        'path' => '/servers/{serverId}/logs',
+        'path_params' => [
+            'serverId' => [
+                'type' => 'string',
+                'description' => 'Server identifier: the full UUID is recommended, but the 8-character uuidShort is also accepted.',
+            ],
+        ],
+        'query' => [
+            'lines' => [
+                'type' => 'integer',
+                'description' => 'How many of the most recent lines to return, defaults to 100.',
+                'minimum' => 1,
+                'maximum' => 100,
+            ],
+        ],
+        'required' => [
+            'serverId',
+        ],
+    ],
+    [
         'name' => 'panel_client_servers_command',
-        'description' => "Send a console command to a server's running process. Requires the server to be online.",
+        'description' => "Send a console command to a server's running process. Requires the server to be online. The command's output is not returned: read it afterwards with panel_client_servers_console_logs.",
         'api' => 'client',
         'method' => 'POST',
         'path' => '/servers/{serverId}/command',
@@ -2063,6 +2087,7 @@ return [
         'body' => [
             'command' => [
                 'type' => 'string',
+                'description' => 'The command line to send, exactly as it would be typed into the console, without a leading slash unless the game expects one.',
             ],
         ],
         'required' => [
@@ -2072,7 +2097,7 @@ return [
     ],
     [
         'name' => 'panel_client_servers_power',
-        'description' => 'Send a power action to a server.',
+        'description' => 'Send a power signal to a server: start, stop (graceful, using the stop command configured for its egg), restart (stop then start) or kill (terminate the process immediately, which can lose unsaved data). Returns no content as soon as the daemon accepts the signal; the action itself runs asynchronously, so read panel_client_servers_resources for attributes.current_state to see when it has finished.',
         'api' => 'client',
         'method' => 'POST',
         'path' => '/servers/{serverId}/power',
@@ -2085,6 +2110,7 @@ return [
         'body' => [
             'signal' => [
                 'type' => 'string',
+                'description' => 'start, stop, restart or kill.',
                 'enum' => [
                     'start',
                     'stop',
@@ -2238,7 +2264,7 @@ return [
     ],
     [
         'name' => 'panel_client_servers_files_download',
-        'description' => 'Request a one-time signed download URL for a file. The tool returns the signed Wings URL, not the file contents; fetch it separately and it expires after a short time.',
+        'description' => 'Request a one-time signed download URL for a file, or for a folder with directory set to true. Returns the signed Wings URL and its expires_at (15 minutes after signing), not the contents; the URL works for a single GET. A folder is streamed back as a tar.gz built on the fly, which needs a node whose Wings advertises the folder-download feature. panel_client_servers_files_fetch does the same and can also return small text files inline.',
         'api' => 'client',
         'method' => 'GET',
         'path' => '/servers/{serverId}/files/download',
@@ -2251,7 +2277,60 @@ return [
         'query' => [
             'file' => [
                 'type' => 'string',
-                'description' => 'Absolute path of the file to download.',
+                'description' => 'Absolute path of the file or folder to download.',
+            ],
+            'directory' => [
+                'type' => 'boolean',
+                'description' => 'Set to true when the path is a folder, to download it as a tar.gz archive.',
+            ],
+        ],
+        'required' => [
+            'serverId',
+            'file',
+        ],
+    ],
+    [
+        'name' => 'panel_client_servers_files_fetch',
+        'description' => 'Get a file or folder off a server in one call. Looks the path up, returns its type, size and a one-time signed download URL with its expires_at (a folder downloads as a tar.gz streamed by Wings, which needs a node advertising the folder-download feature), and with include_content set returns the contents of a UTF-8 text file inline when it is no larger than max_bytes. When content is not returned, content_omitted says why and the download URL remains the way to get it. Needs the file.read and file.read-content permissions.',
+        'api' => 'client',
+        'composite' => 'files_fetch',
+        'steps' => [
+            'list' => [
+                'method' => 'GET',
+                'path' => '/servers/{serverId}/files/list',
+                'query' => ['directory'],
+            ],
+            'download' => [
+                'method' => 'GET',
+                'path' => '/servers/{serverId}/files/download',
+                'query' => ['file', 'directory'],
+            ],
+            'contents' => [
+                'method' => 'GET',
+                'path' => '/servers/{serverId}/files/contents',
+                'query' => ['file'],
+            ],
+        ],
+        'path_params' => [
+            'serverId' => [
+                'type' => 'string',
+                'description' => 'Server identifier: the full UUID is recommended, but the 8-character uuidShort is also accepted.',
+            ],
+        ],
+        'input' => [
+            'file' => [
+                'type' => 'string',
+                'description' => 'Absolute path of the file or folder on the server, such as "/server.properties" or "/world". May not contain a ".." segment.',
+            ],
+            'include_content' => [
+                'type' => 'boolean',
+                'description' => 'Also return the contents of the file inline, if it is UTF-8 text no larger than max_bytes. Defaults to false.',
+            ],
+            'max_bytes' => [
+                'type' => 'integer',
+                'description' => 'Largest file, in bytes, whose contents are returned inline. Defaults to 65536. The Panel\'s own edit size limit also applies.',
+                'minimum' => 1,
+                'maximum' => 1048576,
             ],
         ],
         'required' => [
@@ -2354,7 +2433,7 @@ return [
     ],
     [
         'name' => 'panel_client_servers_files_compress',
-        'description' => 'Compress one or more files/folders into a new archive in the given directory.',
+        'description' => 'Compress one or more files/folders into a new archive in the given directory. Wings writes a tar.gz named archive-<timestamp>.tar.gz, not a zip, and returns its file object. panel_client_servers_files_archive does the same and also returns a download URL for it.',
         'api' => 'client',
         'method' => 'POST',
         'path' => '/servers/{serverId}/files/compress',
@@ -2371,9 +2450,52 @@ return [
             ],
             'files' => [
                 'type' => 'array',
+                'description' => 'Names of the files and folders to include, relative to root.',
                 'items' => [
                     'type' => 'string',
                 ],
+            ],
+        ],
+        'required' => [
+            'serverId',
+            'files',
+        ],
+    ],
+    [
+        'name' => 'panel_client_servers_files_archive',
+        'description' => 'Compress chosen files and folders into a new archive on the server and get a one-time signed download URL for it, in one call. Wings writes the archive into root as archive-<timestamp>.tar.gz (a gzipped tarball, not a zip); the result gives its name, path and size and the download URL with its expires_at. The archive stays on the server and counts against its disk until deleted. If the archive was created but the download link was refused, download is null and download_error says why. Needs the file.archive permission, and file.read-content for the link.',
+        'api' => 'client',
+        'composite' => 'files_archive',
+        'steps' => [
+            'compress' => [
+                'method' => 'POST',
+                'path' => '/servers/{serverId}/files/compress',
+                'body' => ['root', 'files'],
+            ],
+            'download' => [
+                'method' => 'GET',
+                'path' => '/servers/{serverId}/files/download',
+                'query' => ['file'],
+            ],
+        ],
+        'path_params' => [
+            'serverId' => [
+                'type' => 'string',
+                'description' => 'Server identifier: the full UUID is recommended, but the 8-character uuidShort is also accepted.',
+            ],
+        ],
+        'input' => [
+            'root' => [
+                'type' => 'string',
+                'description' => 'Directory the files live in, and where the archive is written. Defaults to "/". May not contain a ".." segment.',
+            ],
+            'files' => [
+                'type' => 'array',
+                'description' => 'Names of the files and folders to include, relative to root, such as ["world", "server.properties"]. May not contain a ".." segment.',
+                'items' => [
+                    'type' => 'string',
+                ],
+                'minItems' => 1,
             ],
         ],
         'required' => [

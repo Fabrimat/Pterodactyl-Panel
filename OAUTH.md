@@ -22,23 +22,72 @@ An access token issued this way is bound to the user that approved it:
 | Scope          | Grants                                                                    |
 | -------------- | ------------------------------------------------------------------------- |
 | `client:read`  | `GET` and `HEAD` requests against `/api/client`, except those listed below. |
-| `client:write` | Every other method against `/api/client`.                                  |
+| `client:write` | Every other request against `/api/client`, including the `GET` routes listed below. |
 | `admin:read`   | Read requests against `/api/application`. Administrators only.             |
 | `admin:write`  | Write requests against `/api/application`. Administrators only.            |
 
-The HTTP method is not on its own a reliable statement of what a request does. A
-handful of `GET` routes answer with a credential rather than with a description
-of state, and those require `client:write` despite the method:
+The HTTP method is not on its own a reliable statement of what a request does.
+Some `GET` routes answer with a credential, or with what a server holds, rather
+than with a description of its state, and those require `client:write` despite
+the method:
 
 * `GET /api/client/servers/{server}/files/upload` returns a signed URL that the
   daemon accepts as authority to write arbitrary files to the server.
 * `GET /api/client/servers/{server}/websocket` returns a token carrying the
   user's full permission set for that server, which the daemon honours for
   console commands and power actions.
+* `GET /api/client/servers/{server}/files/download` and
+  `GET /api/client/servers/{server}/backups/{backup}/download` return a signed
+  bearer URL that whoever holds it can redeem once within its lifetime, for any
+  file at any size, a whole folder as a tar.gz, or a complete backup.
+* `GET /api/client/servers/{server}/files/contents` returns a file's contents,
+  and `GET /api/client/servers/{server}/logs` the recent console output. Both
+  routinely carry secrets: database passwords and API tokens in config files,
+  RCON passwords, tokens echoed to the console.
+* `GET /api/client/servers/{server}/startup` returns the value of every
+  user-viewable startup variable, and for some eggs one of them is a password,
+  such as Rust's `RCON_PASS`.
 
-The same rule is applied on the application API, where each request declares the
-permission it requires. Reading a node's configuration is a `GET` that discloses
-the node's daemon token, and it asks for write access for that reason.
+The same values also appear inside responses that are otherwise reads. A
+`client:read` token gets those responses with the values withheld:
+
+* a server, in the listing or on its own: no `variables` relationship, and the
+  `invocation` startup command with every variable shown as `[hidden]`, the
+  same as for a subuser without `startup.read`;
+* a schedule's tasks: the payload of a `command` task is `[hidden]` (power and
+  backup tasks are shown as they are);
+* server and account activity: the recorded values are `[hidden]`: `old` and
+  `new` on `server:startup.edit`, `command` on `server:console.command`,
+  `payload` on `server:task.create` and `server:task.update`, and `url` on
+  `server:file.pull`. The entry itself, what happened, when and by whom, is
+  still shown.
+
+With that, a `client:read` token can list servers and read their power state and
+resource usage, browse directory listings (names, sizes and modes, never
+contents), and read schedules, backups, databases without their passwords,
+subusers and activity, without any of the values above. A token that also holds
+`client:write` sees them all, as an API key or a browser session does.
+
+The application API applies the verb rule with its own exceptions, where each
+request declares the permission it requires. Reading a node's configuration is a
+`GET` that discloses the node's daemon token, and it asks for write access for
+that reason.
+
+A server read through the application API, on its own, in a listing or nested
+under another resource, carries its startup command, its full container
+environment and, as an include, its variables, and some of those values are
+passwords such as `RCON_PASS`. With `admin:read` alone the response keeps every
+field and environment key but shows `container.startup_command` and every
+`container.environment` value as `[hidden]`, and the `variables` include comes
+back as a null resource, with no variables at all. `admin:write` sees the
+values.
+
+The same applies to a legacy application API key (`ptla_`) whose servers
+permission is read-only: it gets the values hidden, and a key with read and
+write on servers sees them as before. This is a change for existing read-only
+keys, which used to see the values: give such a key write on servers if an
+integration relies on them. An administrator's account API key is
+unscoped and sees everything.
 
 Asking for the `password` include when reading a server's databases returns the
 decrypted password of the database user, which works directly against the

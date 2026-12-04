@@ -6,10 +6,33 @@ use Illuminate\Support\Str;
 use Pterodactyl\Models\User;
 use Pterodactyl\Models\ActivityLog;
 use Illuminate\Database\Eloquent\Model;
+use Pterodactyl\Services\Acl\Api\OAuthScopeAcl;
 
 class ActivityLogTransformer extends BaseClientTransformer
 {
     protected array $availableIncludes = ['actor'];
+
+    /**
+     * Activity properties that record what a server holds rather than what was done to
+     * it, keyed by event. A read-only OAuth token sees them as "[hidden]", the same way
+     * it is refused the startup variables, the console and the file contents these
+     * values come from. Everything else about the entry, what happened and when and by
+     * whom, stays visible.
+     *
+     * - server:startup.edit records a variable's old and new value, and variables can
+     *   hold passwords such as an RCON password.
+     * - server:console.command records the command line, and server:task.create and
+     *   server:task.update record a task's payload, which for a command task is one.
+     * - server:file.pull records the URL a file was pulled from, which can carry a
+     *   token in its query string.
+     */
+    public const SECRET_PROPERTIES = [
+        'server:startup.edit' => ['old', 'new'],
+        'server:console.command' => ['command'],
+        'server:task.create' => ['payload'],
+        'server:task.update' => ['payload'],
+        'server:file.pull' => ['url'],
+    ];
 
     public function getResourceName(): string
     {
@@ -56,6 +79,10 @@ class ActivityLogTransformer extends BaseClientTransformer
         $properties = $model->properties
             ->mapWithKeys(function ($value, $key) use ($model) {
                 if ($key === 'ip' && !optional($model->actor)->is($this->request->user())) {
+                    return [$key => '[hidden]'];
+                }
+
+                if (in_array($key, self::SECRET_PROPERTIES[$model->event] ?? [], true) && OAuthScopeAcl::withholdsServerSecrets()) {
                     return [$key => '[hidden]'];
                 }
 
