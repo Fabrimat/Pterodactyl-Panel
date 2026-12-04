@@ -121,7 +121,7 @@ server owner and administrators have all of them.
 | `panel_client_servers_files_download` | Signs a single-use download URL for a file, or with `directory: true` for a folder, and returns it with its `expires_at` (15 minutes). Needs `file.read-content`. | `client:read` | read-only |
 | `panel_client_servers_files_fetch` | Looks a path up, then returns its type, size and a signed download URL with `expires_at`. With `include_content`, also returns a UTF-8 text file inline when it is no larger than `max_bytes` (default 64 KiB, at most 1 MiB, and never more than the Panel's own edit size limit). Otherwise `content_omitted` says why. Needs `file.read` and `file.read-content`. | `client:read` | read-only |
 | `panel_client_servers_files_compress` | Compresses files and folders into a new archive on the server and returns its file object. | `client:write` | destructive |
-| `panel_client_servers_files_archive` | Compresses files and folders, then signs a download URL for the new archive, in one call. Returns the archive's name, path and size and the URL with `expires_at`. Needs `file.archive`, and `file.read-content` for the URL. | `client:write` | destructive |
+| `panel_client_servers_files_archive` | Compresses files and folders, then signs a download URL for the new archive, in one call. Returns the archive's name, path and size and the URL with `expires_at`. Needs `file.archive`, and `file.read-content` for the URL. | `client:write` and `client:read` | destructive |
 
 Some things worth knowing before relying on them:
 
@@ -141,16 +141,19 @@ Some things worth knowing before relying on them:
   Give the server a moment before reading the console.
 * **Paths stay inside the server.** Wings confines every file operation to the
   server's own directory: it opens every path relative to that directory and
-  refuses to resolve one that leaves it, symlinks included. On top of that,
-  `files_fetch` and `files_archive` refuse a `..` segment or a NUL byte outright
-  as a bad argument, so a mistaken path never reaches the daemon at all.
+  refuses to resolve one that leaves it, symlinks included. That is what
+  actually keeps a path in. On top of it, `files_fetch` and `files_archive`
+  refuse a `..` segment (percent-encoded or not) or a NUL byte as a bad
+  argument, so a model that produced one hears about it straight away.
 
 `files_fetch` and `files_archive` are composite tools. Each one makes two or
 three ordinary Client API requests in order, through the same HTTP kernel and
 the same permission checks as every other tool, and it can only make the
-requests its row in the table declares. Its OAuth scope is that of its most
-privileged request: `files_archive` compresses, so it needs `client:write` even
-though fetching the link alone would not. If a later request is refused after
+requests its row in the table declares. An OAuth token needs every scope those
+requests need, the same as it would making them one by one: `files_archive`
+compresses and then signs a link, so it needs both `client:write` and
+`client:read`, and it is annotated destructive because one of its requests
+changes state. If a later request is refused after
 an earlier one already changed something, the result says so instead of
 reporting a plain failure. For example, an archive that was created but whose
 download link was refused comes back with `download: null` and a

@@ -39,10 +39,12 @@ of state, and those require `client:write` despite the method:
 Two read routes stay under `client:read` on purpose, since neither hands out
 anything a read token could not already get:
 
-* `GET /api/client/servers/{server}/files/download` returns a signed, single-use
-  URL that lets its holder read one file (or, with `directory`, one folder)
-  for 15 minutes. That is the same data `files/contents` already returns to a
-  read token, and the URL grants no write of any kind.
+* `GET /api/client/servers/{server}/files/download` returns a signed URL that
+  lets whoever holds it download one file, or with `directory` one folder as a
+  tar.gz (the whole server, if that folder is `/`), once, within 15 minutes.
+  That goes further than `files/contents`: any size, binary files included, and
+  the URL is a bearer link anyone it is handed to can redeem. It grants no write
+  of any kind, which is why it stays a read.
 * `GET /api/client/servers/{server}/logs` returns the most recent console
   output. Seeing the console is the read half of controlling it; sending a
   command or a power signal still needs `client:write`.
