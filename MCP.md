@@ -101,9 +101,10 @@ and `client:write` gate the client tools by whether they read or write (reading
 file contents, signed download links, console output and startup variables count
 as writes, and the read tools withhold variable values and recorded commands
 from a read-only token),
-`admin:read` and `admin:write` do the same for the admin tools, and the two
-admin scopes are unavailable to a token issued to a non-administrator to begin
-with. See the scopes table in [`OAUTH.md`](OAUTH.md).
+`admin:read` and `admin:write` do the same for the admin tools (with
+`admin:read` alone, a server's startup command and environment values come back
+as `[hidden]`), and the two admin scopes are unavailable to a token issued to a
+non-administrator to begin with. See the scopes table in [`OAUTH.md`](OAUTH.md).
 
 Regardless of scope, an OAuth token can never reach the tools backed by
 account-credential routes - creating or revoking API keys, adding or removing

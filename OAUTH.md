@@ -71,10 +71,20 @@ subusers and activity, without any of the values above. A token that also holds
 The application API applies the verb rule with its own exceptions, where each
 request declares the permission it requires. Reading a node's configuration is a
 `GET` that discloses the node's daemon token, and it asks for write access for
-that reason. Server details read through it with `admin:read`, by contrast,
-still include each server's startup variables and container environment, so an
-`admin:read` token can see a password such as `RCON_PASS`. The application API
-is administrators only and is not covered by the client rules above.
+that reason.
+
+A server read through the application API, on its own, in a listing or nested
+under another resource, carries its startup command, its full container
+environment and, as an include, its variables, and some of those values are
+passwords such as `RCON_PASS`. With `admin:read` alone the response keeps every
+field and environment key but shows `container.startup_command` and every
+`container.environment` value as `[hidden]`, and the `variables` include comes
+back empty. `admin:write` sees the values.
+
+The same applies to a legacy application API key (`ptla_`) whose servers
+permission is read-only: it gets the values hidden, and a key with read and
+write on servers sees them as before. An administrator's account API key is
+unscoped and sees everything.
 
 Asking for the `password` include when reading a server's databases returns the
 decrypted password of the database user, which works directly against the
