@@ -23,24 +23,31 @@ class RouteResolutionTest extends McpIntegrationTestCase
         $this->assertNotEmpty($rows);
 
         foreach ($rows as $name => $row) {
-            $method = strtoupper((string) ($row['method'] ?? 'GET'));
-            $path = EndpointRegistry::basePath($row) . preg_replace('/\{[^}]+\}/', '1', (string) $row['path']);
+            // A composite row has no route of its own, but every step it declares has to
+            // resolve just the same.
+            $routes = EndpointRegistry::routes($row);
+            $this->assertNotEmpty($routes, $name . ' declares no route at all.');
 
-            $route = null;
+            foreach ($routes as $declared) {
+                $method = $declared['method'];
+                $path = EndpointRegistry::basePath($row) . preg_replace('/\{[^}]+\}/', '1', $declared['path']);
 
-            try {
-                $route = $this->app['router']->getRoutes()->match(Request::create($path, $method));
-            } catch (HttpExceptionInterface $e) {
-                $this->fail(sprintf(
-                    '%s (%s %s) does not resolve to a registered route: %s',
-                    $name,
-                    $method,
-                    $path,
-                    $e->getMessage() ?: get_class($e)
-                ));
+                $route = null;
+
+                try {
+                    $route = $this->app['router']->getRoutes()->match(Request::create($path, $method));
+                } catch (HttpExceptionInterface $e) {
+                    $this->fail(sprintf(
+                        '%s (%s %s) does not resolve to a registered route: %s',
+                        $name,
+                        $method,
+                        $path,
+                        $e->getMessage() ?: get_class($e)
+                    ));
+                }
+
+                $this->assertNotNull($route, $name . ' (' . $method . ' ' . $path . ') did not match any route.');
             }
-
-            $this->assertNotNull($route, $name . ' (' . $method . ' ' . $path . ') did not match any route.');
         }
     }
 }

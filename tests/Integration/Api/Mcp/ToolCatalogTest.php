@@ -68,13 +68,20 @@ class ToolCatalogTest extends McpIntegrationTestCase
                 return false;
             }
 
-            $uri = ltrim(EndpointRegistry::basePath($row), '/') . ($row['path'] ?? '');
-            if (Str::startsWith($uri, AuthenticateOAuthScopes::PROTECTED_ROUTES)) {
-                return false;
+            // Every route a row can reach has to pass, which for a composite row means
+            // every one of its steps.
+            foreach (EndpointRegistry::routes($row) as $route) {
+                $uri = ltrim(EndpointRegistry::basePath($row), '/') . $route['path'];
+                if (Str::startsWith($uri, AuthenticateOAuthScopes::PROTECTED_ROUTES)) {
+                    return false;
+                }
+
+                if ($route['method'] !== 'GET' || AuthenticateOAuthScopes::isWriteRoute($uri)) {
+                    return false;
+                }
             }
 
-            return strtoupper((string) ($row['method'] ?? 'GET')) === 'GET'
-                && !AuthenticateOAuthScopes::isWriteRoute($uri);
+            return true;
         }));
 
         $this->assertEqualsCanonicalizing($expected, $names);
@@ -137,6 +144,7 @@ class ToolCatalogTest extends McpIntegrationTestCase
         $writeTool = array_key_first(array_filter(
             $this->registry->all(),
             fn (array $row, string $name) => ($row['api'] ?? null) !== 'application'
+                && !isset($row['composite'])
                 && strtoupper($row['method'] ?? 'GET') !== 'GET'
                 && !in_array($name, $protected, true),
             ARRAY_FILTER_USE_BOTH
@@ -179,9 +187,13 @@ class ToolCatalogTest extends McpIntegrationTestCase
     private function protectedToolNames(): array
     {
         return array_keys(array_filter($this->registry->all(), function (array $row) {
-            $uri = ltrim(EndpointRegistry::basePath($row), '/') . ($row['path'] ?? '');
+            foreach (EndpointRegistry::routes($row) as $route) {
+                if (Str::startsWith(ltrim(EndpointRegistry::basePath($row), '/') . $route['path'], AuthenticateOAuthScopes::PROTECTED_ROUTES)) {
+                    return true;
+                }
+            }
 
-            return Str::startsWith($uri, AuthenticateOAuthScopes::PROTECTED_ROUTES);
+            return false;
         }));
     }
 }
