@@ -27,6 +27,10 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
      * The databases route is a read only without its password include. That include
      * is gated separately, on the include rather than the route, by
      * RestrictOAuthCredentialIncludes.
+     *
+     * The console log route returns console output and nothing Wings would honour:
+     * reading the console is the read half of controlling it, and sending a command
+     * or a power signal still needs client:write.
      */
     private const KNOWN_READ = [
         'api/client',
@@ -36,6 +40,7 @@ class ClientGetRouteClassificationTest extends OAuthIntegrationTestCase
         'api/client/servers/{}',
         'api/client/servers/{}/resources',
         'api/client/servers/{}/activity',
+        'api/client/servers/{}/logs',
         'api/client/servers/{}/databases',
         'api/client/servers/{}/files/list',
         'api/client/servers/{}/files/contents',
