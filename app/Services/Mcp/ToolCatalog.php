@@ -88,17 +88,14 @@ class ToolCatalog
             return true;
         }
 
-        $read = self::isRead($row);
-
-        $scope = match (true) {
-            $application && $read => OAuthScopeAcl::ADMIN_READ,
-            $application => OAuthScopeAcl::ADMIN_WRITE,
-            $read => OAuthScopeAcl::CLIENT_READ,
-            default => OAuthScopeAcl::CLIENT_WRITE,
-        };
-
-        if (!OAuthScopeAcl::tokenCan($token, $scope)) {
-            return false;
+        // Every scope any route of the row needs has to be held, not only the strongest:
+        // client:write does not imply client:read, and the REST API checks each request's
+        // own scope, so a composite needing a read and a write step (archiving, then
+        // signing the archive's download link) is only usable by a token holding both.
+        foreach (self::scopes($row) as $scope) {
+            if (!OAuthScopeAcl::tokenCan($token, $scope)) {
+                return false;
+            }
         }
 
         // The routes that hand out or replace account credentials are refused for OAuth
@@ -132,6 +129,32 @@ class ToolCatalog
             fn (array $route) => ltrim(EndpointRegistry::basePath($row), '/') . $route['path'],
             EndpointRegistry::routes($row)
         );
+    }
+
+    /**
+     * The distinct OAuth scopes the routes of a row require, one per route, the way the
+     * REST API would ask for them request by request.
+     *
+     * @param array<string, mixed> $row
+     *
+     * @return array<int, string>
+     */
+    protected static function scopes(array $row): array
+    {
+        $application = ($row['api'] ?? null) === 'application';
+
+        $scopes = array_map(function (array $route) use ($row, $application) {
+            $read = self::isRead(['api' => $row['api'] ?? null, 'scope' => $row['scope'] ?? null] + $route);
+
+            return match (true) {
+                $application && $read => OAuthScopeAcl::ADMIN_READ,
+                $application => OAuthScopeAcl::ADMIN_WRITE,
+                $read => OAuthScopeAcl::CLIENT_READ,
+                default => OAuthScopeAcl::CLIENT_WRITE,
+            };
+        }, EndpointRegistry::routes($row));
+
+        return array_values(array_unique($scopes));
     }
 
     /**
